@@ -53,11 +53,15 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	upstream := tmdb.NewClient(cfg.TMDBAPIKey, cfg.TMDBReadToken)
 	proxy := &tmdb.Proxy{
 		Memory:   cache.NewMemory(cfg.MemEntries),
-		Upstream: tmdb.NewClient(cfg.TMDBAPIKey, cfg.TMDBReadToken),
+		Upstream: upstream,
 		StaleMax: cfg.StaleMax,
 		Log:      log,
+	}
+	if !cfg.ContentFilterOff {
+		proxy.Filter = &tmdb.ContentFilter{Upstream: upstream, VerdictTTL: 12 * time.Hour, Log: log}
 	}
 	srv := &httpapi.Server{TMDB: proxy, Log: log, TrustProxy: cfg.TrustProxy, Version: version}
 

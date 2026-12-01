@@ -41,6 +41,9 @@ type Proxy struct {
 	StaleMax time.Duration // how long an expired entry may still be served
 	Now      func() time.Time
 	Log      *slog.Logger
+	// Filter opcional que depura títulos eróticos de las listas (1.1.4).
+	// El body se cachea ya filtrado.
+	Filter *ContentFilter
 
 	group singleflight.Group
 }
@@ -119,6 +122,13 @@ func (p *Proxy) fetch(ctx context.Context, key, path string, q url.Values, ttl t
 		status, body, err := p.Upstream.Fetch(fctx, path, q)
 		if err != nil {
 			return nil, errors.Join(ErrUnavailable, err)
+		}
+		if status == http.StatusOK && p.Filter != nil {
+			if filtered, ferr := p.Filter.Apply(fctx, path, body); ferr != nil {
+				p.logger().Warn("tmdb content filter", "path", path, "err", ferr)
+			} else {
+				body = filtered
+			}
 		}
 		now := p.now()
 		e := cache.Entry{Status: status, Body: body, FetchedAt: now}
