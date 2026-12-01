@@ -44,8 +44,9 @@ type verdict struct {
 // Dejamos fuera la "nudity" genérica (salta en dramas serios con póster
 // inocente) y "prostitution" (tema legítimo de clásicos); bloqueamos las
 // keywords que delatan contenido erótico o imágenes subidas de tono.
+// `\bsex\b` cubre "sex comedy", "sex scene", "sex tape"… sin atrapar "sexy".
 var blockRe = regexp.MustCompile(
-	`(?i)(erotic|porn|softcore|hardcore sex|sex scene|explicit sex|orgy|bdsm|` +
+	`(?i)(erotic|porn|softcore|hardcore sex|\bsex\b|unsimulated|orgy|bdsm|` +
 		`fetish|striptease|swinger|full frontal|explicit nudity|female nudity|male nudity|brief nudity)`)
 
 // listRe: solo las respuestas de lista se filtran. Los detalles y sus anexos

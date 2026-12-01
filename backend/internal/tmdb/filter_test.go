@@ -121,7 +121,7 @@ func TestFilterVerdictCache(t *testing.T) {
 	up := &upstreamMulti{
 		list: list3,
 		keywords: map[string]string{
-			"/movie/1": `{"keywords":{"keywords":[{"name":"pornography"}]}}`,
+			"/movie/1": `{"keywords":{"keywords":[{"name":"sex comedy"},{"name":"pornography"}]}}`,
 			"/movie/2": `{"keywords":{"keywords":[{"name":"action"}]}}`,
 			"/tv/3":    `{"keywords":{"results":[{"name":"comedy"}]}}`,
 		},
