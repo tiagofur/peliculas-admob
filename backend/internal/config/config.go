@@ -18,6 +18,10 @@ type Config struct {
 	StaleMax      time.Duration
 	TrustProxy    bool // read client IP from X-Forwarded-For (behind Caddy)
 
+	// Depura títulos eróticos de las listas de TMDB (App Review 1.1.4).
+	// CONTENT_FILTER=off lo desactiva por si el upstream de keywords falla.
+	ContentFilterOff bool
+
 	// Auth (needs DATABASE_URL)
 	JWTSecret       string
 	AppleClientIDs  []string // iOS bundle ID (+ Services ID for web)
@@ -63,7 +67,8 @@ func Load() (Config, error) {
 		TMDBReadToken: os.Getenv("TMDB_READ_TOKEN"),
 		MemEntries:    5000,
 		StaleMax:      30 * 24 * time.Hour,
-		TrustProxy:    os.Getenv("TRUST_PROXY") == "true",
+		TrustProxy:      os.Getenv("TRUST_PROXY") == "true",
+		ContentFilterOff: os.Getenv("CONTENT_FILTER") == "off",
 
 		JWTSecret:       os.Getenv("JWT_SECRET"),
 		AppleClientIDs:  list(os.Getenv("APPLE_CLIENT_IDS")),
