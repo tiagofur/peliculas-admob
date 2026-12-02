@@ -1,5 +1,10 @@
 package mx.creapolis.peliculas.android.features.upnext
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Tv
@@ -27,7 +33,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -55,9 +64,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import mx.creapolis.peliculas.android.LocalAppContainer
 import mx.creapolis.peliculas.android.R
+import mx.creapolis.peliculas.android.core.library.LibraryStore
 import mx.creapolis.peliculas.android.core.model.MediaItem
 import mx.creapolis.peliculas.android.core.network.AppConfig
 import mx.creapolis.peliculas.android.features.home.SectionHeader
@@ -83,8 +94,28 @@ fun UpNextScreen(
   val store = container.upNext
   val state by store.state.collectAsState()
   val pro by container.proStore.state.collectAsState()
+  val lib by container.library.state.collectAsState()
+  val remindersOn by container.reminders.enabled.collectAsState()
+  val reminderPromptDismissed by container.reminders.promptDismissed.collectAsState()
+  val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var refreshing by remember { mutableStateOf(false) }
+
+  val watchlistCount = lib.count(LibraryStore.Kind.WATCHLIST)
+  val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    container.reminders.setEnabled(granted, watchlistCount)
+    if (!granted) container.reminders.dismissOptInPrompt()
+  }
+
+  fun enableEpisodeAlerts() {
+    val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    if (needsPermission) {
+      permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+      container.reminders.setEnabled(true, watchlistCount)
+    }
+  }
 
   // La raíz recalcula al marcar episodios o seguir series (RootScaffold).
 
@@ -116,13 +147,24 @@ fun UpNextScreen(
         },
       ) {
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
+          if (!remindersOn && !reminderPromptDismissed) {
+            item(key = "alerts-optin") {
+              EpisodeAlertsOptInCard(
+                onEnable = ::enableEpisodeAlerts,
+                onDismiss = { container.reminders.dismissOptInPrompt() },
+              )
+            }
+          }
           if (started.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.upnext_continue)) }
             items(started, key = { "s-${it.id}" }) { entry ->
               UpNextCard(
                 entry = entry,
                 onOpen = { onOpenItem(entry.show) },
-                onWatched = { store.markWatched(entry) },
+                onWatched = {
+                  store.markWatched(entry)
+                  container.reviewPrompt.onEpisodeMarkedInUpNext()
+                },
                 width = null,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp),
               )
@@ -160,6 +202,49 @@ fun UpNextScreen(
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun EpisodeAlertsOptInCard(onEnable: () -> Unit, onDismiss: () -> Unit) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 20.dp, vertical = 10.dp)
+      .clip(RoundedCornerShape(18.dp))
+      .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+      .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Icon(
+      Icons.Filled.NotificationsActive,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(26.dp),
+    )
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        stringResource(R.string.alerts_optin_title),
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+      )
+      Text(
+        stringResource(R.string.alerts_optin_subtitle),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    FilledTonalButton(onClick = onEnable, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+      Text(stringResource(R.string.alerts_optin_cta), style = MaterialTheme.typography.labelLarge)
+    }
+    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+      Icon(
+        Icons.Filled.Close,
+        contentDescription = stringResource(R.string.close),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+      )
     }
   }
 }

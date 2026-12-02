@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -97,9 +99,10 @@ fun PaywallScreen(
       Column(
         modifier = Modifier
           .fillMaxSize()
+          .systemBarsPadding()
           .verticalScroll(rememberScrollState())
           .padding(horizontal = 24.dp)
-          .padding(top = 48.dp, bottom = 32.dp),
+          .padding(top = 36.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         // Encabezado
@@ -282,6 +285,7 @@ fun PaywallScreen(
         onClick = onDismiss,
         modifier = Modifier
           .align(Alignment.TopEnd)
+          .statusBarsPadding()
           .padding(16.dp)
           .size(36.dp)
           .clip(CircleShape)

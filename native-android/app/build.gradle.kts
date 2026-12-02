@@ -31,10 +31,10 @@ android {
     minSdk = 26
     targetSdk = 36
     // La Flutter publicada va en 1.3.0 (7): la nativa tiene que ser mayor.
-    versionCode = 10
-    versionName = "2.0.0"
+    versionCode = 12
+    versionName = "2.1.0"
 
-    buildConfigField("String", "PRIVACY_URL", "\"https://creapolis.dev/privacidad/\"")
+    buildConfigField("String", "PRIVACY_URL", "\"https://creapolis.dev/es/proyectos/peliculas/privacy/\"")
     buildConfigField("String", "TERMS_URL", "\"https://creapolis.dev/terminos/\"")
     buildConfigField("String", "SUPPORT_URL", "\"https://creapolis.dev/es/contacto/\"")
     // Client ID *web* de OAuth (no es secreto: va dentro de cualquier app). Credential Manager
@@ -95,6 +95,8 @@ dependencies {
   implementation(libs.coil.network.okhttp)
   implementation(libs.androidx.security.crypto)
   implementation(libs.play.billing)
+  implementation(libs.play.review)
+  implementation(libs.play.app.update)
   implementation(libs.androidx.glance.appwidget)
   implementation(libs.androidx.glance.material3)
   implementation(libs.androidx.work.runtime.ktx)

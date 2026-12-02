@@ -6,7 +6,7 @@ serializationJson = "1.9.0"
 okhttp = "4.12.0"
 activityCompose = "1.13.0"
 composeUi = "1.12.1"
-material3 = "1.5.0-rc01"
+material3 = "1.5.0"
 iconsExtended = "1.7.8"
 navigationCompose = "2.9.8"
 lifecycle = "2.9.4"
@@ -14,7 +14,9 @@ splashscreen = "1.0.1"
 junit = "4.13.2"
 coil = "3.6.3"
 securityCrypto = "1.1.0"
-billing = "7.1.1"
+billing = "9.1.0"
+playReview = "2.0.2"
+playAppUpdate = "2.1.0"
 glance = "1.2.0"
 workManager = "2.12.0"
 credentials = "1.5.0"
@@ -30,6 +32,8 @@ coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" 
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 androidx-security-crypto = { module = "androidx.security:security-crypto", version.ref = "securityCrypto" }
 play-billing = { module = "com.android.billingclient:billing-ktx", version.ref = "billing" }
+play-review = { module = "com.google.android.play:review-ktx", version.ref = "playReview" }
+play-app-update = { module = "com.google.android.play:app-update-ktx", version.ref = "playAppUpdate" }
 androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
 androidx-glance-material3 = { module = "androidx.glance:glance-material3", version.ref = "glance" }
 androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workManager" }

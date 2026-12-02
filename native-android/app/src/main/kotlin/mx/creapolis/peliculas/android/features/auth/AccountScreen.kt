@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -65,7 +66,9 @@ import mx.creapolis.peliculas.android.R
 import mx.creapolis.peliculas.android.core.library.LibraryStore
 import mx.creapolis.peliculas.android.core.network.ApiError
 import mx.creapolis.peliculas.android.core.network.AppConfig
+import mx.creapolis.peliculas.android.core.prefs.StreamingCatalog
 import mx.creapolis.peliculas.android.features.library.NameDialog
+import mx.creapolis.peliculas.android.features.streaming.StreamingPlatformsSheet
 import mx.creapolis.peliculas.android.ui.components.InitialsAvatar
 import mx.creapolis.peliculas.android.ui.components.ProBadge
 import mx.creapolis.peliculas.android.ui.components.TmdbAttribution
@@ -94,10 +97,12 @@ fun AccountScreen(
   val pro by proStore.state.collectAsState()
   val achievements by container.achievements.state.collectAsState()
   val remindersOn by container.reminders.enabled.collectAsState()
+  val selectedPlatforms by container.streamingPrefs.selected.collectAsState()
 
   var confirmSignOut by remember { mutableStateOf(false) }
   var confirmDelete by remember { mutableStateOf(false) }
   var editingName by remember { mutableStateOf(false) }
+  var showPlatformsSheet by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
   var notificationsDenied by remember { mutableStateOf(false) }
 
@@ -233,12 +238,35 @@ fun AccountScreen(
       }
     }
 
-    // ---- Avisos ----
+    // ---- Avisos y preferencias ----
     item {
       Section(
         stringResource(R.string.account_notifications),
         footer = if (AppConfig.EPISODE_PUSH_AVAILABLE && !sessionState.isSignedIn) stringResource(R.string.account_alerts_need_account) else null,
       ) {
+        val platformNames = StreamingCatalog.selectedNames(selectedPlatforms)
+        Row(
+          Modifier
+            .fillMaxWidth()
+            .clickable { showPlatformsSheet = true }
+            .padding(16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+          Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(stringResource(R.string.streaming_sheet_title))
+            Text(
+              if (platformNames.isEmpty()) stringResource(R.string.streaming_none_selected)
+              else platformNames.joinToString(" · "),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Divider()
         ToggleRow(
           title = stringResource(R.string.reminders_title),
           subtitle = stringResource(R.string.reminders_desc),
@@ -382,6 +410,12 @@ fun AccountScreen(
       onDismissRequest = { errorMessage = null },
       text = { Text(msg) },
       confirmButton = { TextButton(onClick = { errorMessage = null }) { Text(stringResource(R.string.dialog_ok)) } },
+    )
+  }
+  if (showPlatformsSheet) {
+    StreamingPlatformsSheet(
+      store = container.streamingPrefs,
+      onDismiss = { showPlatformsSheet = false },
     )
   }
 }

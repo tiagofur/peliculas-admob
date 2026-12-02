@@ -1,6 +1,8 @@
 package mx.creapolis.peliculas.android.ui.root
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -115,6 +121,11 @@ fun RootScaffold() {
   val libraryState by library.state.collectAsState()
   val sessionState by session.state.collectAsState()
   val proState by proStore.state.collectAsState()
+  val updateReady by container.appUpdate.updateReady.collectAsState()
+  val reviewPending by container.reviewPrompt.pendingPrompt.collectAsState()
+  val snackbarHostState = remember { SnackbarHostState() }
+  val updateReadyMsg = stringResource(R.string.update_ready_message)
+  val updateRestartLabel = stringResource(R.string.update_restart)
 
   val appPrefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
   var onboarded by remember { mutableStateOf(appPrefs.getBoolean(KEY_ONBOARDED, false)) }
@@ -164,10 +175,32 @@ fun RootScaffold() {
     }
   }
 
+  // Actualización flexible lista: ofrecer reinicio sin interrumpir.
+  LaunchedEffect(updateReady) {
+    if (!updateReady) return@LaunchedEffect
+    val result = snackbarHostState.showSnackbar(
+      message = updateReadyMsg,
+      actionLabel = updateRestartLabel,
+      duration = SnackbarDuration.Indefinite,
+    )
+    if (result == SnackbarResult.ActionPerformed) {
+      container.appUpdate.completeUpdate()
+    } else {
+      container.appUpdate.dismissBanner()
+    }
+  }
+
+  // Google Play In-App Review cuando hubo un momento positivo y la política lo permite.
+  LaunchedEffect(reviewPending) {
+    if (!reviewPending) return@LaunchedEffect
+    context.findHostActivity()?.let { container.reviewPrompt.launchIfPending(it) }
+  }
+
   // El contenido llega bajo la barra de estado (héroe y cabecera a sangre, como iOS);
   // cada pantalla pone su propio margen superior (TopAppBar / RootTitleBar).
   Scaffold(
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    snackbarHost = { SnackbarHost(snackbarHostState) },
     bottomBar = {
       NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f), tonalElevation = 0.dp) {
         AppTab.entries.forEach { tab ->
@@ -362,10 +395,22 @@ fun RootScaffold() {
       }
 
       val toastState by achievements.state.collectAsState()
+      LaunchedEffect(toastState.toast?.id) {
+        if (toastState.toast != null) {
+          container.reviewPrompt.onAchievementUnlocked(toastState.unlockedCount)
+        }
+      }
       AchievementToast(achievement = toastState.toast, onDismiss = achievements::dismissToast)
 
       if (!onboarded) {
-        Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false)) {
+        Dialog(
+          onDismissRequest = {},
+          properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            decorFitsSystemWindows = false,
+          ),
+        ) {
           OnboardingScreen(
             onDone = { setOnboarded(true) },
             onSignIn = {
@@ -379,7 +424,10 @@ fun RootScaffold() {
       if (proState.showingPaywall) {
         Dialog(
           onDismissRequest = proStore::dismissPaywall,
-          properties = DialogProperties(usePlatformDefaultWidth = false),
+          properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+          ),
         ) {
           PaywallScreen(proStore = proStore, onDismiss = proStore::dismissPaywall)
         }
@@ -394,6 +442,15 @@ fun RootScaffold() {
       }
     }
   }
+}
+
+private fun Context.findHostActivity(): Activity? {
+  var c = this
+  while (c is ContextWrapper) {
+    if (c is Activity) return c
+    c = c.baseContext
+  }
+  return null
 }
 
 /** Clave de las series seguidas: si cambia, "Siguiente" tiene series nuevas que pedir. */

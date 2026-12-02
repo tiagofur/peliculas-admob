@@ -18,6 +18,7 @@ import mx.creapolis.peliculas.android.core.model.toMediaItem
 import mx.creapolis.peliculas.android.core.network.MediaListSource
 import mx.creapolis.peliculas.android.core.network.TmdbClient
 import mx.creapolis.peliculas.android.core.network.TmdbMovie
+import mx.creapolis.peliculas.android.core.prefs.StreamingCatalog
 import mx.creapolis.peliculas.android.ui.navigation.SeeAllRoute
 
 /** Sources fijos del Inicio (mismos endpoints que iOS). */
@@ -46,6 +47,8 @@ class HomeViewModel : ViewModel() {
     /** "Porque te gustó X": recomendaciones del favorito más reciente. */
     val personal: List<MediaItem> = emptyList(),
     val personalSeedTitle: String? = null,
+    /** "En tus plataformas": populares disponibles en las suscripciones elegidas. */
+    val onMyPlatforms: List<MediaItem> = emptyList(),
     val loading: Boolean = false,
     /** Todo el Inicio falló (sin red al arrancar). */
     val failed: Boolean = false,
@@ -63,6 +66,40 @@ class HomeViewModel : ViewModel() {
   val state: StateFlow<UiState> = _state.asStateFlow()
 
   private var personalSeed: MediaKey? = null
+  private var platformsQueryKey: String? = null
+
+  /** "En tus plataformas": mezcla películas y series disponibles en las suscripciones del usuario. */
+  suspend fun loadMyPlatforms(selectedIds: Set<String>, force: Boolean = false) = coroutineScope {
+    val query = StreamingCatalog.discoverQuery(selectedIds)
+    if (query.isEmpty()) {
+      platformsQueryKey = null
+      _state.update { it.copy(onMyPlatforms = emptyList()) }
+      return@coroutineScope
+    }
+    if (!force && platformsQueryKey == query && _state.value.onMyPlatforms.isNotEmpty()) return@coroutineScope
+    val region = TmdbClient.userRegion
+    val moviesDeferred = async {
+      runCatching { TmdbClient.pagedList(MediaListSource.WatchProviders(MediaKind.MOVIE, query, region), 1).results }
+        .getOrDefault(emptyList())
+        .map { it.toMediaItem(MediaKind.MOVIE) }
+    }
+    val showsDeferred = async {
+      runCatching { TmdbClient.pagedList(MediaListSource.WatchProviders(MediaKind.TV, query, region), 1).results }
+        .getOrDefault(emptyList())
+        .map { it.toMediaItem(MediaKind.TV) }
+    }
+    val movies = moviesDeferred.await()
+    val shows = showsDeferred.await()
+    val mixed = buildList {
+      val max = maxOf(movies.size, shows.size)
+      for (i in 0 until max) {
+        movies.getOrNull(i)?.let(::add)
+        shows.getOrNull(i)?.let(::add)
+      }
+    }.distinctBy { it.key }.take(20)
+    platformsQueryKey = query
+    _state.update { it.copy(onMyPlatforms = mixed) }
+  }
 
   /** "Porque te gustó X": recomendaciones de tu favorito más reciente. */
   suspend fun loadPersonal(seed: MediaItem?) {
