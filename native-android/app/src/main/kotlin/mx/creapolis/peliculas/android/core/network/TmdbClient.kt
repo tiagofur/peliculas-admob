@@ -96,6 +96,16 @@ object TmdbClient {
         "include_adult" to "false",
         "page" to "$page",
       )
+
+    is MediaListSource.WatchProviders ->
+      "/discover/${source.kind.rawValue}" to mapOf(
+        "sort_by" to "popularity.desc",
+        "include_adult" to "false",
+        "page" to "$page",
+        "watch_region" to source.region,
+        "with_watch_providers" to source.providerIds,
+        "with_watch_monetization_types" to "flatrate",
+      )
   }
 
   suspend fun genres(kind: MediaKind): List<TmdbGenre> =

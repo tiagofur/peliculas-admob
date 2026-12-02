@@ -10,26 +10,38 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import mx.creapolis.peliculas.android.LocalAppContainer
 import mx.creapolis.peliculas.android.R
 import mx.creapolis.peliculas.android.core.model.MediaKind
 import mx.creapolis.peliculas.android.core.library.LibraryStore
@@ -110,7 +122,13 @@ data class LibraryStats(
 /** Estadísticas (port de `StatsView` en iOS, con Canvas en vez de Swift Charts). */
 @Composable
 fun StatsScreen(library: LibraryStore) {
+  val container = LocalAppContainer.current
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val state by library.state.collectAsState()
+  val achState by container.achievements.state.collectAsState()
+  var sharingRecap by remember { mutableStateOf(false) }
+
   val stats = remember(state) {
     LibraryStats.build(
       watched = state.marks[LibraryStore.Kind.WATCHED].orEmpty(),
@@ -137,11 +155,36 @@ fun StatsScreen(library: LibraryStore) {
     return
   }
 
+  val levelName = stringResource(achState.level.nameRes)
+  val recap = remember(state, achState.level, achState.totalPoints, levelName) {
+    YearRecapData.build(
+      state = state,
+      levelNumber = achState.level.level,
+      levelName = levelName,
+      totalPoints = achState.totalPoints,
+    )
+  }
+
   LazyColumn(
     Modifier.fillMaxSize(),
     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
+    item(key = "recap-cta") {
+      RecapShareBanner(
+        year = recap.year,
+        isAllTime = recap.isAllTime,
+        busy = sharingRecap,
+        onShare = {
+          if (sharingRecap) return@RecapShareBanner
+          sharingRecap = true
+          scope.launch {
+            runCatching { YearRecapSharer.share(context, recap) }
+            sharingRecap = false
+          }
+        },
+      )
+    }
     item {
       Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         StatTile(
@@ -187,6 +230,48 @@ fun StatsScreen(library: LibraryStore) {
           )
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun RecapShareBanner(year: Int, isAllTime: Boolean, busy: Boolean, onShare: () -> Unit) {
+  Column(
+    Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(20.dp))
+      .background(Brush.linearGradient(listOf(Color(0xFFE84F2E), Color(0xFFB71C1C))))
+      .padding(18.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text(
+      if (isAllTime) stringResource(R.string.recap_banner_title_alltime)
+      else stringResource(R.string.recap_banner_title, year),
+      style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+      color = Color.White,
+    )
+    Text(
+      stringResource(R.string.recap_banner_subtitle),
+      style = MaterialTheme.typography.bodySmall,
+      color = Color.White.copy(alpha = 0.85f),
+    )
+    Button(
+      onClick = onShare,
+      enabled = !busy,
+      colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1F120E)),
+      shape = RoundedCornerShape(12.dp),
+    ) {
+      if (busy) {
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF1F120E))
+      } else {
+        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+      }
+      Spacer(Modifier.width(8.dp))
+      Text(
+        if (isAllTime) stringResource(R.string.recap_share_cta_alltime)
+        else stringResource(R.string.recap_share_cta, year),
+        fontWeight = FontWeight.Bold,
+      )
     }
   }
 }

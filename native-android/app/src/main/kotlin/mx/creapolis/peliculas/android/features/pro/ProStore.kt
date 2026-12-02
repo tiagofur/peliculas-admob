@@ -9,6 +9,7 @@ import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
 import com.android.billingclient.api.BillingFlowParams
 import com.android.billingclient.api.BillingResult
+import com.android.billingclient.api.PendingPurchasesParams
 import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
@@ -129,7 +130,9 @@ class ProStore(
     val ctx = context ?: return
     val client = BillingClient.newBuilder(ctx)
       .setListener(this)
-      .enablePendingPurchases()
+      // Billing 8+ exige la variante con params; enableOneTimeProducts equivale
+      // al enablePendingPurchases() sin argumentos que quedó deprecated y luego quitado.
+      .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
       .build()
     billingClient = client
     connect()
@@ -220,9 +223,11 @@ class ProStore(
 
     val params = QueryProductDetailsParams.newBuilder().setProductList(productList).build()
 
-    client.queryProductDetailsAsync(params) { billingResult, details ->
+    // Billing 8+: el listener devuelve QueryProductDetailsResult (los productos
+    // no encontrados llegan aparte), no una List<ProductDetails> directa.
+    client.queryProductDetailsAsync(params) { billingResult, result ->
       if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-        val detailsMap = details.associateBy { it.productId }
+        val detailsMap = result.productDetailsList.associateBy { it.productId }
         val mapped = AppConfig.Pro.ALL.mapNotNull { id ->
           val d = detailsMap[id] ?: return@mapNotNull null
           val isSub = d.productType == BillingClient.ProductType.SUBS

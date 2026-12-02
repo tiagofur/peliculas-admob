@@ -43,6 +43,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
@@ -50,6 +52,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +86,8 @@ import mx.creapolis.peliculas.android.core.lists.PagedList
 import mx.creapolis.peliculas.android.core.lists.PagedListState
 import mx.creapolis.peliculas.android.core.model.MediaItem
 import mx.creapolis.peliculas.android.core.model.MediaKind
+import mx.creapolis.peliculas.android.core.prefs.StreamingCatalog
+import mx.creapolis.peliculas.android.features.streaming.StreamingPlatformsSheet
 import mx.creapolis.peliculas.android.ui.components.BackdropImage
 import mx.creapolis.peliculas.android.ui.components.BottomScrim
 import mx.creapolis.peliculas.android.ui.components.PosterCard
@@ -101,6 +107,9 @@ fun HomeScreen(
   val state by vm.state.collectAsState()
   val lib by library.state.collectAsState()
   val upNext by container.upNext.state.collectAsState()
+  val selectedPlatforms by container.streamingPrefs.selected.collectAsState()
+  val platformsPromptDismissed by container.streamingPrefs.promptDismissed.collectAsState()
+  var showPlatformsSheet by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
   // Fuera del LazyColumn: su lambda de contenido no es composable.
   val railShowsTitle = stringResource(R.string.rail_trending_shows)
@@ -110,10 +119,15 @@ fun HomeScreen(
   val recentTitle = stringResource(R.string.recently_viewed)
   val personalTitle = state.personalSeedTitle?.let { stringResource(R.string.because_you_liked, it) }
   val personalSubtitle = stringResource(R.string.recommended_for_you)
+  val platformsRailTitle = stringResource(R.string.rail_on_my_platforms)
+  val platformsSubtitle = remember(selectedPlatforms) {
+    StreamingCatalog.selectedNames(selectedPlatforms).joinToString(" · ")
+  }
 
   // "Porque te gustó X" sigue a tu favorito más reciente (como iOS).
   val latestFavorite = lib.items(LibraryStore.Kind.FAVORITE).firstOrNull { it.title.isNotEmpty() }
   LaunchedEffect(latestFavorite?.key) { vm.loadPersonal(latestFavorite) }
+  LaunchedEffect(selectedPlatforms) { vm.loadMyPlatforms(selectedPlatforms) }
   LaunchedEffect(Unit) { if (!upNext.loadedOnce) container.upNext.load() }
 
   Box(Modifier.fillMaxSize()) {
@@ -121,7 +135,10 @@ fun HomeScreen(
       isRefreshing = state.loading && state.featured.isNotEmpty(),
       onRefresh = {
         vm.refresh()
-        scope.launch { library.sync() }
+        scope.launch {
+          library.sync()
+          vm.loadMyPlatforms(selectedPlatforms, force = true)
+        }
       },
     ) {
       LazyColumn(
@@ -153,7 +170,10 @@ fun HomeScreen(
                 UpNextCard(
                   entry = entry,
                   onOpen = { onOpenItem(entry.show) },
-                  onWatched = { container.upNext.markWatched(entry) },
+                  onWatched = {
+                    container.upNext.markWatched(entry)
+                    container.reviewPrompt.onEpisodeMarkedInUpNext()
+                  },
                 )
               }
             }
@@ -163,6 +183,35 @@ fun HomeScreen(
         rail(recentTitle, lib.recentItems, null, onSeeAll, onOpenItem)
         if (personalTitle != null) {
           rail(personalTitle, state.personal, null, onSeeAll, onOpenItem, subtitle = personalSubtitle)
+        }
+
+        // En tus plataformas (o invitación compacta para elegir suscripciones)
+        if (selectedPlatforms.isNotEmpty() && state.onMyPlatforms.isNotEmpty()) {
+          item(key = "h-my-platforms") {
+            SectionHeader(
+              title = platformsRailTitle,
+              subtitle = platformsSubtitle.takeIf { it.isNotEmpty() },
+              actionLabel = stringResource(R.string.streaming_edit),
+              onSeeAll = { showPlatformsSheet = true },
+            )
+          }
+          item(key = "r-my-platforms") {
+            LazyRow(
+              contentPadding = PaddingValues(horizontal = 20.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              items(state.onMyPlatforms, key = { it.key.description }) { item ->
+                PosterCard(item) { onOpenItem(item) }
+              }
+            }
+          }
+        } else if (selectedPlatforms.isEmpty() && !platformsPromptDismissed && state.featured.isNotEmpty()) {
+          item(key = "platforms-setup-card") {
+            StreamingSetupCard(
+              onConfigure = { showPlatformsSheet = true },
+              onDismiss = { container.streamingPrefs.dismissPrompt() },
+            )
+          }
         }
 
         // Top 10 de la semana
@@ -204,6 +253,56 @@ fun HomeScreen(
         .background(Color.Black.copy(alpha = 0.25f)),
     ) {
       AccountButton(onClick = onOpenAccount)
+    }
+  }
+
+  if (showPlatformsSheet) {
+    StreamingPlatformsSheet(
+      store = container.streamingPrefs,
+      onDismiss = { showPlatformsSheet = false },
+    )
+  }
+}
+
+@Composable
+private fun StreamingSetupCard(onConfigure: () -> Unit, onDismiss: () -> Unit) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 20.dp, vertical = 10.dp)
+      .clip(RoundedCornerShape(18.dp))
+      .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+      .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Icon(
+      Icons.Filled.LiveTv,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(28.dp),
+    )
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        stringResource(R.string.streaming_banner_title),
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+      )
+      Text(
+        stringResource(R.string.streaming_banner_subtitle),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    FilledTonalButton(onClick = onConfigure, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+      Text(stringResource(R.string.streaming_choose_cta), style = MaterialTheme.typography.labelLarge)
+    }
+    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+      Icon(
+        Icons.Filled.Close,
+        contentDescription = stringResource(R.string.close),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+      )
     }
   }
 }
@@ -268,7 +367,12 @@ private fun RailLoadMore(st: PagedListState.UiState, loadMore: () -> Unit) {
 }
 
 @Composable
-fun SectionHeader(title: String, subtitle: String? = null, onSeeAll: (() -> Unit)? = null) {
+fun SectionHeader(
+  title: String,
+  subtitle: String? = null,
+  actionLabel: String? = null,
+  onSeeAll: (() -> Unit)? = null,
+) {
   Row(
     modifier = Modifier
       .fillMaxWidth()
@@ -288,11 +392,13 @@ fun SectionHeader(title: String, subtitle: String? = null, onSeeAll: (() -> Unit
           subtitle,
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
     if (onSeeAll != null) {
-      TextButton(onClick = onSeeAll) { Text(stringResource(R.string.see_all)) }
+      TextButton(onClick = onSeeAll) { Text(actionLabel ?: stringResource(R.string.see_all)) }
     }
   }
 }
@@ -325,10 +431,14 @@ private fun HeroCarousel(
     }
   }
 
+  // Altura adaptativa para tablets y horizontal (Android 16/17 ignora restricciones de orientación).
+  val screenHeightDp = LocalConfiguration.current.screenHeightDp
+  val heroHeight = (screenHeightDp * 0.66f).dp.coerceIn(320.dp, 560.dp)
+
   Box(
     Modifier
       .fillMaxWidth()
-      .height(560.dp),
+      .height(heroHeight),
   ) {
     HorizontalPager(
       state = pagerState,

@@ -9,16 +9,23 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import mx.creapolis.peliculas.android.MainActivity
 import mx.creapolis.peliculas.android.R
+import mx.creapolis.peliculas.android.core.library.LibraryStore
+import mx.creapolis.peliculas.android.core.model.MediaItem
+import mx.creapolis.peliculas.android.core.network.TmdbClient
+import mx.creapolis.peliculas.android.core.network.TmdbFullDetail
 import java.time.DayOfWeek
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
@@ -33,11 +40,19 @@ class ReminderManager(private val context: Context) {
   private val prefs = context.getSharedPreferences("peliculas.reminders.v1", Context.MODE_PRIVATE)
 
   private val _enabled = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
-  /** Desactivados por defecto (como iOS): se piden en contexto desde Cuenta. */
+  /** Desactivados por defecto (como iOS): se piden en contexto desde Cuenta o Siguiente. */
   val enabled: kotlinx.coroutines.flow.StateFlow<Boolean> = _enabled
+
+  private val _promptDismissed = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean(KEY_PROMPT_DISMISSED, false))
+  val promptDismissed: kotlinx.coroutines.flow.StateFlow<Boolean> = _promptDismissed
 
   init {
     createChannels()
+  }
+
+  fun dismissOptInPrompt() {
+    prefs.edit().putBoolean(KEY_PROMPT_DISMISSED, true).apply()
+    _promptDismissed.value = true
   }
 
   /** Activa/desactiva. El permiso POST_NOTIFICATIONS lo pide la UI antes de activar. */
@@ -50,6 +65,7 @@ class ReminderManager(private val context: Context) {
       WorkManager.getInstance(context).apply {
         cancelUniqueWork(WORK_FRIDAY_TRENDS)
         cancelUniqueWork(WORK_SUNDAY_WATCHLIST)
+        cancelUniqueWork(WORK_DAILY_EPISODES)
       }
     }
   }
@@ -113,6 +129,19 @@ class ReminderManager(private val context: Context) {
     } else {
       workManager.cancelUniqueWork(WORK_SUNDAY_WATCHLIST)
     }
+
+    // Diario (con red): alertas locales de episodios nuevos de tus series seguidas (sin Firebase SDK).
+    val episodeConstraints = Constraints.Builder()
+      .setRequiredNetworkType(NetworkType.CONNECTED)
+      .build()
+    val dailyEpisodes = PeriodicWorkRequestBuilder<EpisodeAlertWorker>(24, TimeUnit.HOURS)
+      .setConstraints(episodeConstraints)
+      .build()
+    workManager.enqueueUniquePeriodicWork(
+      WORK_DAILY_EPISODES,
+      ExistingPeriodicWorkPolicy.KEEP,
+      dailyEpisodes,
+    )
   }
 
   companion object {
@@ -121,8 +150,12 @@ class ReminderManager(private val context: Context) {
 
     const val WORK_FRIDAY_TRENDS = "work_friday_trends"
     const val WORK_SUNDAY_WATCHLIST = "work_sunday_watchlist"
+    const val WORK_DAILY_EPISODES = "work_daily_episodes"
     const val KEY_WATCHLIST_COUNT = "watchlist_count"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_PROMPT_DISMISSED = "prompt_dismissed"
+    internal const val PREFS_NAME = "peliculas.reminders.v1"
+    internal const val KEY_SENT_EPISODES = "sent_episode_alerts"
 
     fun calculateDelayToNext(dayOfWeek: DayOfWeek, hour: Int, minute: Int, now: LocalDateTime = LocalDateTime.now()): Duration {
       var target = now.with(TemporalAdjusters.nextOrSame(dayOfWeek))
@@ -197,6 +230,113 @@ class WatchlistReminderWorker(
       NotificationManagerCompat.from(context).notify(1002, notification)
     } catch (_: SecurityException) {
       // Permiso denegado
+    }
+    return Result.success()
+  }
+}
+
+/** Alerta de episodio estrenado hoy (lógica pura testeable sin red ni Android). */
+data class EpisodeAlertCandidate(
+  val showId: Int,
+  val showTitle: String,
+  val season: Int,
+  val episode: Int,
+  val episodeName: String,
+  val airDate: LocalDate,
+) {
+  val key: String get() = "tv:$showId:s$season:e$episode"
+  val episodeLabel: String get() = "T$season · E$episode"
+}
+
+object EpisodeAlertPlanner {
+  const val MAX_ALERTS_PER_RUN = 3
+
+  /**
+   * Detecta episodios que se estrenan hoy revisando `nextEpisodeToAir` y
+   * `lastEpisodeToAir` (TMDB puede mover el episodio al cruzar medianoche UTC),
+   * omitiendo especiales (T0) y claves ya notificadas.
+   */
+  fun findDueToday(
+    shows: List<Pair<MediaItem, TmdbFullDetail>>,
+    alreadySent: Set<String>,
+    today: LocalDate = LocalDate.now(),
+  ): List<EpisodeAlertCandidate> {
+    val seenKeys = alreadySent.toMutableSet()
+    val found = mutableListOf<EpisodeAlertCandidate>()
+    for ((base, detail) in shows) {
+      val title = detail.displayTitle.ifEmpty { base.title }
+      if (title.isEmpty()) continue
+      val refs = listOfNotNull(detail.nextEpisodeToAir, detail.lastEpisodeToAir)
+      for (ref in refs) {
+        if (ref.seasonNumber <= 0 || ref.episodeNumber <= 0) continue
+        val date = ref.airDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: continue
+        if (date != today) continue
+        val candidate = EpisodeAlertCandidate(
+          showId = base.id,
+          showTitle = title,
+          season = ref.seasonNumber,
+          episode = ref.episodeNumber,
+          episodeName = ref.name.orEmpty(),
+          airDate = date,
+        )
+        if (seenKeys.add(candidate.key)) {
+          found.add(candidate)
+        }
+      }
+    }
+    return found.take(MAX_ALERTS_PER_RUN)
+  }
+}
+
+/** Worker diario que avisa de nuevos episodios de tus series seguidas (sin Firebase SDK). */
+class EpisodeAlertWorker(
+  private val context: Context,
+  params: WorkerParameters,
+) : CoroutineWorker(context, params) {
+
+  override suspend fun doWork(): Result {
+    val prefs = context.getSharedPreferences(ReminderManager.PREFS_NAME, Context.MODE_PRIVATE)
+    val library = LibraryStore.fromContext(context.applicationContext)
+    val followed = library.followedShows().take(25)
+    if (followed.isEmpty()) return Result.success()
+
+    val fetched = followed.mapNotNull { show ->
+      runCatching { TmdbClient.show(show.id) }.getOrNull()?.let { show to it }
+    }
+    val sent = prefs.getStringSet(ReminderManager.KEY_SENT_EPISODES, emptySet()).orEmpty()
+    val due = EpisodeAlertPlanner.findDueToday(fetched, sent)
+    if (due.isEmpty()) return Result.success()
+
+    val updatedSent = (sent + due.map { it.key }).toList().takeLast(120).toSet()
+    prefs.edit().putStringSet(ReminderManager.KEY_SENT_EPISODES, updatedSent).apply()
+
+    due.forEach { alert ->
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://peliculas.creapolis.dev/serie/${alert.showId}")).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        setClass(context, MainActivity::class.java)
+      }
+      val notifId = 2000 + (alert.showId % 100_000)
+      val pendingIntent = PendingIntent.getActivity(
+        context, notifId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      val body = if (alert.episodeName.isNotEmpty()) {
+        context.getString(R.string.alert_new_episode_body_named, alert.episodeLabel, alert.episodeName)
+      } else {
+        context.getString(R.string.alert_new_episode_body, alert.episodeLabel)
+      }
+      val notification = NotificationCompat.Builder(context, ReminderManager.CHANNEL_EPISODES)
+        .setSmallIcon(R.drawable.ic_stat_notification)
+        .setContentTitle(context.getString(R.string.alert_new_episode_title, alert.showTitle))
+        .setContentText(body)
+        .setAutoCancel(true)
+        .setContentIntent(pendingIntent)
+        .build()
+
+      try {
+        NotificationManagerCompat.from(context).notify(notifId, notification)
+      } catch (_: SecurityException) {
+        // Permiso denegado
+      }
     }
     return Result.success()
   }

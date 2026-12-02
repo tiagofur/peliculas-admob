@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+  <cloud-backup>
+    <!-- Nunca respaldar el almacén de sesión cifrado con Keystore: al restaurar en otro
+         dispositivo sin la clave hardware, EncryptedSharedPreferences falla. -->
+    <exclude domain="sharedpref" path="peliculas.session.v2.xml" />
+    <exclude domain="sharedpref" path="peliculas.session.v2.plain.xml" />
+  </cloud-backup>
+  <device-transfer>
+    <exclude domain="sharedpref" path="peliculas.session.v2.xml" />
+    <exclude domain="sharedpref" path="peliculas.session.v2.plain.xml" />
+  </device-transfer>
+</data-extraction-rules>
