@@ -46,7 +46,7 @@ func newFilter(t *testing.T, up *upstreamMulti) *ContentFilter {
 }
 
 const list3 = `{"page":1,"results":[
-	{"id":1,"media_type":"movie","title":"Erótica"},
+	{"id":1,"media_type":"movie","title":"Noche"},
 	{"id":2,"media_type":"movie","title":"Odisea"},
 	{"id":3,"media_type":"tv","name":"Serie buena"},
 	{"id":99,"media_type":"person","name":"Alguien"}
@@ -63,7 +63,7 @@ func TestFilterDropsEroticTitles(t *testing.T) {
 	}
 	f := newFilter(t, up)
 
-	out, err := f.Apply(context.Background(), "/trending/movie/week", []byte(list3))
+	_, out, err := f.Apply(context.Background(), "/trending/movie/week", 200, []byte(list3))
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestFilterFailsOpen(t *testing.T) {
 	up := &upstreamMulti{list: list3, err: context.DeadlineExceeded}
 	f := newFilter(t, up)
 
-	out, err := f.Apply(context.Background(), "/discover/movie", []byte(list3))
+	_, out, err := f.Apply(context.Background(), "/discover/movie", 200, []byte(list3))
 	if err != nil {
 		t.Fatalf("fail-open no debe devolver error: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestFilterVerdictCache(t *testing.T) {
 	f := newFilter(t, up)
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
-		if _, err := f.Apply(ctx, "/trending/movie/week", []byte(list3)); err != nil {
+		if _, _, err := f.Apply(ctx, "/trending/movie/week", 200, []byte(list3)); err != nil {
 			t.Fatalf("apply %d: %v", i, err)
 		}
 	}
@@ -140,31 +140,10 @@ func TestFilterVerdictCache(t *testing.T) {
 	}
 }
 
-func TestFilterSkipsNonListPaths(t *testing.T) {
-	up := &upstreamMulti{
-		list: list3,
-		keywords: map[string]string{
-			"/movie/7": `{"keywords":{"keywords":[{"name":"erotic"}]}}`,
-		},
-	}
-	f := newFilter(t, up)
-	detail := `{"id":7,"title":"Lo que sea","keywords":{"keywords":[{"name":"erotic"}]}}`
-	out, err := f.Apply(context.Background(), "/movie/7?append_to_response=keywords", []byte(detail))
-	if err != nil {
-		t.Fatalf("apply: %v", err)
-	}
-	if string(out) != detail {
-		t.Fatalf("un detalle no debe tocarse, cambió: %s", out)
-	}
-	if len(up.calls) != 0 {
-		t.Fatalf("un detalle no debe disparar consultas de keywords")
-	}
-}
-
 func TestFilterSearchMultiKeepsPersonsAndDropsErotic(t *testing.T) {
 	up := &upstreamMulti{
 		list: `{"results":[
-			{"id":1,"media_type":"movie","title":"Erótica"},
+			{"id":1,"media_type":"movie","title":"Noche"},
 			{"id":99,"media_type":"person","name":"Estrella"}
 		]}`,
 		keywords: map[string]string{
@@ -172,11 +151,11 @@ func TestFilterSearchMultiKeepsPersonsAndDropsErotic(t *testing.T) {
 		},
 	}
 	f := newFilter(t, up)
-	out, err := f.Apply(context.Background(), "/search/multi", []byte(up.list))
+	_, out, err := f.Apply(context.Background(), "/search/multi", 200, []byte(up.list))
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if strings.Contains(string(out), "Erótica") || strings.Contains(string(out), "softcore") {
+	if strings.Contains(string(out), "Noche") || strings.Contains(string(out), "softcore") {
 		t.Fatalf("el resultado erótico debía filtrarse: %s", out)
 	}
 	if !strings.Contains(string(out), "Estrella") {

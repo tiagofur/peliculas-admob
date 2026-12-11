@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -13,13 +14,19 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// El catálogo muestra lo que TMDB trae por tendencia, y entre eso se cuelan
-// títulos eróticos que TMDB no marca como adulto (Emmanuelle, softcore, etc.).
-// Apple los considera contenido sexual explícito (1.1.4) aunque la app tenga
-// clasificación 18+. Este filtro elimina de las respuestas de lista todo título
-// cuyas palabras clave de TMDB caigan en la lista de bloqueo, de modo que ni la
-// app ni la ficha llegan a mostrarlos. Falla abierto: si no podemos consultar
-// las keywords, servimos la lista tal cual para nunca romper el catálogo.
+// El catálogo muestra lo que TMDB trae, y entre eso se cuelan títulos eróticos
+// que TMDB no marca como adulto (Emmanuelle, softcore, series "Erotic …" sin
+// keywords…). Apple los considera contenido sexual explícito (1.1.4) aunque la
+// app tenga clasificación 17+. Este filtro:
+//
+//   - corta en seco las búsquedas con términos explícitos (BlocksQuery);
+//   - quita de toda respuesta con títulos (listas, búsquedas, recomendaciones,
+//     similares, filmografías, known_for) los que tengan adult=true, un título
+//     o sinopsis explícitos, o keywords de TMDB de la lista de bloqueo;
+//   - responde 404 al detalle de un título bloqueado.
+//
+// Falla abierto por ítem: si no podemos consultar las keywords, el ítem se
+// queda (los filtros de texto ya se aplicaron sin red).
 type ContentFilter struct {
 	Upstream Fetcher
 	// Cuánto dura el veredicto "limpio"; los bloqueados duran blockedTTL
@@ -33,6 +40,10 @@ type ContentFilter struct {
 	group   singleflight.Group
 }
 
+// FilterVersion entra en la clave de caché del proxy: al endurecer el filtro se
+// sube y las respuestas cacheadas con el filtro viejo dejan de servirse.
+const FilterVersion = "cf2"
+
 const blockedTTL = 7 * day
 
 type verdict struct {
@@ -40,25 +51,89 @@ type verdict struct {
 	expiresAt time.Time
 }
 
-// La lista de bloqueo va por nombre de keyword de TMDB, en minúsculas.
+// blockRe va por nombre de keyword de TMDB, en minúsculas.
 // Dejamos fuera la "nudity" genérica (salta en dramas serios con póster
 // inocente) y "prostitution" (tema legítimo de clásicos); bloqueamos las
 // keywords que delatan contenido erótico o imágenes subidas de tono.
 // `\bsex\b` cubre "sex comedy", "sex scene", "sex tape"… sin atrapar "sexy".
 var blockRe = regexp.MustCompile(
 	`(?i)(erotic|porn|softcore|hardcore sex|\bsex\b|unsimulated|orgy|bdsm|` +
-		`fetish|striptease|swinger|full frontal|explicit nudity|female nudity|male nudity|brief nudity)`)
+		`fetish|striptease|swinger|full frontal|explicit nudity|female nudity|male nudity|brief nudity|` +
+		`nymphomania|sexploitation|pink film|pinku|hentai)`)
 
-// listRe: solo las respuestas de lista se filtran. Los detalles y sus anexos
-// quedan intactos — los parsea la app con append_to_response y un título que
-// el usuario abre a propósito no es contenido editorial.
+// titleRe: títulos (y títulos originales) explícitos. Es más agresivo que las
+// keywords a propósito: preferimos perder "Sex and the City" a que un revisor
+// encuentre "Erotic Confessions". `\bsex` cubre sex/sexy/sexual/sexo/sexe.
+// RE2 solo entiende \b en ASCII: las palabras que empiezan con tilde no lo llevan.
+var titleRe = regexp.MustCompile(
+	`(?i)(\berot|\berót|érot|\bporn|\bxxx\b|softcore|\bnude|\bnudis|desnud|\bnudez|` +
+		`\bsex|\bseks|hentai|strip ?tease|stripper|\borg(y|ies|ia|ias)\b|\borgía|bdsm|fetish|fetich|` +
+		`playboy|penthouse|\bmilf\b|onlyfans|emmanuelle|lujuria|luxúria|kama ?sutra|\blust\b|` +
+		`\btits\b|\bboobs?\b|\bsensual|swinger|\bhorny\b|nymphoman|ninfóman|ninfoman)`)
+
+// overviewRe: sinopsis. Más estrecha que titleRe porque las sinopsis de dramas
+// serios mencionan sexo o desnudos sin ser eróticas.
+var overviewRe = regexp.MustCompile(
+	`(?i)(\berotic|\beróti|érotique|\berotisch|\bporn|\bxxx\b|softcore|hentai|\borgy|\borgies|\borgía|` +
+		`bdsm|striptease|explicit sex|sexually explicit|sexo explícito|sexo explicito|sex tape|swinger|` +
+		`sexual fantas|fantasías sexuales|fantasias sexuais|nymphoman|ninfóman|ninfoman)`)
+
+// queryRe: términos de búsqueda que no deben devolver nada.
+var queryRe = regexp.MustCompile(
+	`(?i)(\berot|\berót|érot|\bporn|\bxxx|softcore|hardcore|\bnud|desnud|\bsex|\bseks|hentai|` +
+		`strip ?tease|stripper|\borg(y|ies|ia|ias|ía|ías)\b|bdsm|fetish|fetich|playboy|penthouse|\bmilf|` +
+		`onlyfans|kama ?sutra|\blust\b|lujuria|luxúria|\btits\b|\bboob|\bhorny|\bnsfw|nymph|ninfo|` +
+		`\b365 ?(days|dni|días|dias)|fifty shades|\b50 shades|cincuenta sombras|\b50 sombras|` +
+		`\b9 songs|nine songs|emmanuelle)`)
+
+// Rutas cuyo body es {"results":[…títulos o personas…]}.
 var listRe = regexp.MustCompile(
-	`^/(trending/(all|movie|tv)/(day|week)|discover/(movie|tv)|search/(movie|tv|multi)|` +
-		`(movie|tv)/(popular|top_rated)|movie/now_playing|movie/upcoming|tv/(airing_today|on_the_air))$`)
+	`^/(trending/(all|movie|tv|person)/(day|week)|discover/(movie|tv)|search/(movie|tv|multi|person)|` +
+		`(movie|tv)/(popular|top_rated)|movie/now_playing|movie/upcoming|tv/(airing_today|on_the_air)|` +
+		`(movie|tv)/\d+/(recommendations|similar))$`)
 
-type listResult struct {
-	ID        json.Number `json:"id"`
-	MediaType string      `json:"media_type,omitempty"`
+var (
+	detailRe  = regexp.MustCompile(`^/(movie|tv)/(\d+)$`)
+	personRe  = regexp.MustCompile(`^/person/\d+$`)
+	creditsRe = regexp.MustCompile(`^/person/\d+/(combined_credits|movie_credits|tv_credits)$`)
+)
+
+// EmptyList es lo que recibe una búsqueda bloqueada.
+var EmptyList = []byte(`{"page":1,"results":[],"total_pages":0,"total_results":0}`)
+
+var notFoundBody = []byte(`{"success":false,"status_code":34,"status_message":"The resource you requested could not be found."}`)
+
+// BlocksQuery dice si una búsqueda trae términos explícitos y debe devolver EmptyList.
+func (f *ContentFilter) BlocksQuery(path string, q url.Values) bool {
+	if !strings.HasPrefix(path, "/search/") {
+		return false
+	}
+	return queryRe.MatchString(q.Get("query"))
+}
+
+type titleItem struct {
+	ID            json.Number       `json:"id"`
+	MediaType     string            `json:"media_type,omitempty"`
+	Adult         bool              `json:"adult"`
+	Title         string            `json:"title"`
+	Name          string            `json:"name"`
+	OriginalTitle string            `json:"original_title"`
+	OriginalName  string            `json:"original_name"`
+	Overview      string            `json:"overview"`
+	KnownFor      []json.RawMessage `json:"known_for"`
+}
+
+// textBlocked mira lo que no necesita red: adult, título y sinopsis.
+func (t titleItem) textBlocked() bool {
+	if t.Adult {
+		return true
+	}
+	for _, s := range []string{t.Title, t.Name, t.OriginalTitle, t.OriginalName} {
+		if s != "" && titleRe.MatchString(s) {
+			return true
+		}
+	}
+	return t.Overview != "" && overviewRe.MatchString(t.Overview)
 }
 
 func (f *ContentFilter) logger() *slog.Logger {
@@ -75,91 +150,238 @@ func (f *ContentFilter) now() time.Time {
 	return time.Now()
 }
 
-// Apply quita los títulos bloqueados del body de una lista. Devuelve el body
-// original si el path no es filtrable o si algo falla (fail-open).
-func (f *ContentFilter) Apply(ctx context.Context, path string, body []byte) ([]byte, error) {
-	if !listRe.MatchString(path) || f.Upstream == nil {
-		return body, nil
+// mediaOf deduce si una ruta habla de películas, series o personas.
+func mediaOf(path string) string {
+	switch {
+	case strings.Contains(path, "person"):
+		return "person"
+	case strings.HasPrefix(path, "/tv") || strings.Contains(path, "/tv") || strings.HasSuffix(path, "tv_credits"):
+		return "tv"
+	default:
+		return "movie"
 	}
-	var raw struct {
-		Results []json.RawMessage `json:"results"`
+}
+
+// Apply depura un body de TMDB. Devuelve el status y body a cachear; si algo
+// falla devuelve los originales (fail-open).
+func (f *ContentFilter) Apply(ctx context.Context, path string, status int, body []byte) (int, []byte, error) {
+	if status != http.StatusOK || f.Upstream == nil {
+		return status, body, nil
 	}
-	if err := json.Unmarshal(body, &raw); err != nil || len(raw.Results) == 0 {
+	switch {
+	case listRe.MatchString(path):
+		media := mediaOf(path)
+		if strings.Contains(path, "/multi") || strings.HasPrefix(path, "/trending/all") {
+			media = "movie"
+		}
+		if strings.HasPrefix(path, "/search/person") || strings.HasPrefix(path, "/trending/person") {
+			media = "person"
+		}
+		out, err := f.filterFields(ctx, body, media, "results")
+		return status, out, err
+
+	case detailRe.MatchString(path):
+		m := detailRe.FindStringSubmatch(path)
+		media, id := m[1], m[2]
+		var t titleItem
+		if err := json.Unmarshal(body, &t); err != nil {
+			return status, body, err
+		}
+		blocked := t.textBlocked()
+		if !blocked {
+			if b, err := f.blocked(ctx, media, media+"/"+id); err == nil {
+				blocked = b
+			} else {
+				f.logger().Warn("tmdb content filter lookup", "key", media+"/"+id, "err", err)
+			}
+		}
+		if blocked {
+			return http.StatusNotFound, notFoundBody, nil
+		}
+		out, err := f.filterNested(ctx, body, media, "recommendations", "similar")
+		return status, out, err
+
+	case creditsRe.MatchString(path):
+		out, err := f.filterFields(ctx, body, mediaOf(strings.TrimPrefix(path, "/person")), "cast", "crew")
+		return status, out, err
+
+	case personRe.MatchString(path): // por si algún cliente añade los créditos con append_to_response
+		var top map[string]json.RawMessage
+		if json.Unmarshal(body, &top) != nil {
+			return status, body, nil
+		}
+		changed := false
+		for field, media := range map[string]string{"combined_credits": "movie", "movie_credits": "movie", "tv_credits": "tv"} {
+			raw, ok := top[field]
+			if !ok {
+				continue
+			}
+			out, err := f.filterFields(ctx, raw, media, "cast", "crew")
+			if err == nil && string(out) != string(raw) {
+				top[field] = out
+				changed = true
+			}
+		}
+		if !changed {
+			return status, body, nil
+		}
+		out, err := json.Marshal(top)
+		if err != nil {
+			return status, body, err
+		}
+		return status, out, nil
+	}
+	return status, body, nil
+}
+
+// filterNested aplica filterFields(…, "results") a objetos anidados del detalle
+// (recommendations, similar).
+func (f *ContentFilter) filterNested(ctx context.Context, body []byte, media string, fields ...string) ([]byte, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
 		return body, err
 	}
-
-	mediaDefault := "movie"
-	if strings.Contains(path, "/tv") || strings.HasPrefix(path, "/tv/") {
-		mediaDefault = "tv"
-	}
-
-	type pending struct {
-		idx int
-		key string
-	}
-	var (
-		keep    = make([]json.RawMessage, 0, len(raw.Results))
-		wg      sync.WaitGroup
-		mu      sync.Mutex
-		blocked = map[int]bool{}
-	)
-	sem := make(chan struct{}, 8)
-	for i, item := range raw.Results {
-		var r listResult
-		if err := json.Unmarshal(item, &r); err != nil || r.ID == "" {
-			keep = append(keep, item)
+	changed := false
+	for _, field := range fields {
+		raw, ok := top[field]
+		if !ok || string(raw) == "null" {
 			continue
 		}
-		media := r.MediaType
-		if media != "movie" && media != "tv" {
+		out, err := f.filterFields(ctx, raw, media, "results")
+		if err == nil && string(out) != string(raw) {
+			top[field] = out
+			changed = true
+		}
+	}
+	if !changed {
+		return body, nil
+	}
+	out, err := json.Marshal(top)
+	if err != nil {
+		return body, err
+	}
+	return out, nil
+}
+
+// filterFields filtra los arrays `fields` de un objeto JSON, conservando el
+// resto de campos (page, total_pages…) y el orden de los ítems.
+func (f *ContentFilter) filterFields(ctx context.Context, body []byte, media string, fields ...string) ([]byte, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
+		return body, err
+	}
+	changed := false
+	for _, field := range fields {
+		raw, ok := top[field]
+		if !ok {
+			continue
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+			continue
+		}
+		kept, ch := f.filterItems(ctx, items, media)
+		if !ch {
+			continue
+		}
+		out, err := json.Marshal(kept)
+		if err != nil {
+			return body, err
+		}
+		top[field] = out
+		changed = true
+	}
+	if !changed {
+		return body, nil
+	}
+	return json.Marshal(top)
+}
+
+// filterItems devuelve los ítems que pasan, en su orden original. Las personas
+// nunca se quitan, pero se depura su known_for.
+func (f *ContentFilter) filterItems(ctx context.Context, items []json.RawMessage, mediaDefault string) ([]json.RawMessage, bool) {
+	out := make([]json.RawMessage, len(items))
+	drop := make([]bool, len(items))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+
+	for i, raw := range items {
+		out[i] = raw
+		var t titleItem
+		if err := json.Unmarshal(raw, &t); err != nil {
+			continue
+		}
+		media := t.MediaType
+		if media == "" {
 			media = mediaDefault
 		}
-		if media != "movie" && media != "tv" { // person y otros: no se filtran
-			keep = append(keep, item)
+		if media == "person" {
+			if len(t.KnownFor) > 0 {
+				kept, ch := f.filterItems(ctx, t.KnownFor, "movie")
+				if ch {
+					out[i] = replaceField(raw, "known_for", kept)
+				}
+			}
 			continue
 		}
-		key := media + "/" + r.ID.String()
+		if media != "movie" && media != "tv" {
+			continue
+		}
+		if t.textBlocked() {
+			drop[i] = true
+			continue
+		}
+		if t.ID == "" {
+			continue
+		}
+		key := media + "/" + t.ID.String()
 		wg.Add(1)
-		go func(i int, item json.RawMessage, key, media string) {
+		go func(i int, media, key string) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			b, err := f.blocked(ctx, media, key)
 			if err != nil {
 				f.logger().Warn("tmdb content filter lookup", "key", key, "err", err)
-				mu.Lock()
-				keep = append(keep, item) // fail-open por ítem
-				mu.Unlock()
-				return
+				return // fail-open por ítem
 			}
 			if b {
-				mu.Lock()
-				blocked[i] = true
-				mu.Unlock()
-				return
+				drop[i] = true // cada goroutine escribe solo su índice
 			}
-			mu.Lock()
-			keep = append(keep, item)
-			mu.Unlock()
-		}(i, item, key, media)
+		}(i, media, key)
 	}
 	wg.Wait()
 
-	if len(blocked) == 0 {
-		return body, nil
+	kept := make([]json.RawMessage, 0, len(items))
+	changed := false
+	for i := range items {
+		if drop[i] {
+			changed = true
+			continue
+		}
+		if string(out[i]) != string(items[i]) {
+			changed = true
+		}
+		kept = append(kept, out[i])
 	}
+	return kept, changed
+}
 
-	var out struct {
-		Results []json.RawMessage `json:"results"`
+func replaceField(raw json.RawMessage, field string, v []json.RawMessage) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return raw
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		return body, err
+	b, err := json.Marshal(v)
+	if err != nil {
+		return raw
 	}
-	out.Results = keep
-	if out.Results == nil {
-		out.Results = []json.RawMessage{}
+	m[field] = b
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
 	}
-	return json.Marshal(out)
+	return out
 }
 
 // blocked consulta (y recuerda) si media/id tiene keywords de la lista de bloqueo.
@@ -181,11 +403,19 @@ func (f *ContentFilter) blocked(ctx context.Context, media, key string) (bool, e
 
 		id := key[strings.Index(key, "/")+1:]
 		q := url.Values{"append_to_response": {"keywords"}}
-		_, body, err := f.Upstream.Fetch(ctx, "/"+media+"/"+id, q)
+		status, body, err := f.Upstream.Fetch(ctx, "/"+media+"/"+id, q)
 		if err != nil {
 			return nil, err
 		}
-		b := hasBlockedKeyword(body)
+		b := false
+		if status == http.StatusOK {
+			var t titleItem
+			if json.Unmarshal(body, &t) == nil && t.textBlocked() {
+				b = true
+			} else {
+				b = hasBlockedKeyword(body)
+			}
+		}
 		now := f.now()
 		ttl := f.VerdictTTL
 		if ttl <= 0 {

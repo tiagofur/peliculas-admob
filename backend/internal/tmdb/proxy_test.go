@@ -185,3 +185,23 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("condition not met in time")
 }
+
+func TestProxyBlocksExplicitSearchAndVersionsCache(t *testing.T) {
+	up := &fakeUpstream{status: 200, body: `{"results":[{"id":1,"title":"Erotic Tales"}]}`}
+	p := newProxy(up, newClock())
+	p.Filter = &ContentFilter{Upstream: up}
+	ctx := context.Background()
+
+	r, err := p.Get(ctx, "/search/multi", url.Values{"query": {"Erotic"}})
+	if err != nil || r.Status != 200 || string(r.Body) != string(EmptyList) || up.calls.Load() != 0 {
+		t.Fatalf("búsqueda explícita: %+v %v (calls %d)", r, err, up.calls.Load())
+	}
+
+	// Una entrada cacheada con el filtro viejo (sin versión) no se sirve.
+	stale := cache.Entry{Status: 200, Body: []byte(`{"results":[{"id":1,"title":"Erotic Tales"}]}`), FetchedAt: p.now(), ExpiresAt: p.now().Add(day)}
+	_ = p.DB.Set(ctx, "/search/multi?query=tales", stale)
+	r, err = p.Get(ctx, "/search/multi", url.Values{"query": {"tales"}})
+	if err != nil || r.Cache != Miss || string(r.Body) == string(stale.Body) {
+		t.Fatalf("debía ir a TMDB y filtrar: %+v %v", r, err)
+	}
+}
