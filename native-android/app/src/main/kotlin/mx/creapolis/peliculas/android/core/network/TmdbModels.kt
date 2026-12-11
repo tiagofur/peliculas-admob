@@ -102,6 +102,11 @@ sealed interface MediaListSource {
     val order: String = "popularity.desc",
   ) : MediaListSource
   data class Search(val query: String, override val kind: MediaKind) : MediaListSource
+  data class WatchProviders(
+    override val kind: MediaKind,
+    val providerIds: String,
+    val region: String,
+  ) : MediaListSource
 }
 
 // MARK: Detalle (port de TMDBFullDetail y amigos en iOS)

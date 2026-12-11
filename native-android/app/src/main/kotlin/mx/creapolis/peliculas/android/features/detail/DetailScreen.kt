@@ -115,6 +115,7 @@ import mx.creapolis.peliculas.android.core.network.AppConfig
 import mx.creapolis.peliculas.android.core.network.TmdbClient
 import mx.creapolis.peliculas.android.core.network.TmdbPerson
 import mx.creapolis.peliculas.android.core.network.TmdbProvider
+import mx.creapolis.peliculas.android.core.prefs.StreamingCatalog
 import mx.creapolis.peliculas.android.features.home.SectionHeader
 import mx.creapolis.peliculas.android.features.upnext.UpNextStore
 import mx.creapolis.peliculas.android.ui.components.PosterCard
@@ -147,6 +148,7 @@ fun DetailScreen(
   val state by vm.state.collectAsState()
   val lib by library.state.collectAsState()
   val pro by proStore.state.collectAsState()
+  val selectedPlatforms by container.streamingPrefs.selected.collectAsState()
   var showTrailer by rememberSaveable { mutableStateOf(false) }
   var editingReview by rememberSaveable { mutableStateOf(false) }
   var reviewDraft by rememberSaveable { mutableStateOf("") }
@@ -340,6 +342,7 @@ fun DetailScreen(
               )
               RatingStars(score = lib.score(current.key)) {
                 library.rate(current, it)
+                container.reviewPrompt.onRatingSaved(it)
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
               }
             }
@@ -459,6 +462,7 @@ fun DetailScreen(
 
         // ---- Dónde verla ----
         if (state.providers.isNotEmpty()) {
+          val orderedProviders = StreamingCatalog.prioritize(state.providers, selectedPlatforms)
           item(key = "providers") {
             Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
               SectionTitle(stringResource(R.string.where_to_watch), Modifier.padding(horizontal = 20.dp))
@@ -466,8 +470,11 @@ fun DetailScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
               ) {
-                items(state.providers, key = { it.providerId }) { provider ->
-                  ProviderBadge(provider) { ProviderLinks.open(context, provider, current.title, TmdbClient.userRegion) }
+                items(orderedProviders, key = { it.providerId }) { provider ->
+                  val subscribed = StreamingCatalog.isSubscribed(selectedPlatforms, provider.providerId)
+                  ProviderBadge(provider, subscribed = subscribed) {
+                    ProviderLinks.open(context, provider, current.title, TmdbClient.userRegion)
+                  }
                 }
               }
               val region = TmdbClient.userRegion
@@ -888,7 +895,10 @@ private fun TrailerCard(videoKey: String, onPlay: () -> Unit) {
 @Composable
 private fun TrailerFullscreen(videoKey: String, onDismiss: () -> Unit) {
   val context = LocalContext.current
-  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+  ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
       YouTubeEmbed(videoKey, Modifier.fillMaxWidth().aspectRatio(16f / 9f).align(Alignment.Center))
       Row(
@@ -948,9 +958,9 @@ private fun YouTubeEmbed(videoKey: String, modifier: Modifier = Modifier) {
   )
 }
 
-/** Logo del proveedor: toca y abre su app (o su web). */
+/** Logo del proveedor: toca y abre su app (o su web). Si está en tus suscripciones se resalta. */
 @Composable
-private fun ProviderBadge(provider: TmdbProvider, onOpen: () -> Unit) {
+private fun ProviderBadge(provider: TmdbProvider, subscribed: Boolean = false, onOpen: () -> Unit) {
   val label = stringResource(R.string.watch_on, provider.providerName)
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -958,19 +968,45 @@ private fun ProviderBadge(provider: TmdbProvider, onOpen: () -> Unit) {
       .width(72.dp)
       .clickable(onClickLabel = label, onClick = onOpen),
   ) {
-    RemoteImage(
-      path = provider.logoPath,
-      size = "w154",
-      placeholder = Icons.Filled.LiveTv,
-      contentDescription = label,
-      modifier = Modifier
-        .size(56.dp)
-        .clip(RoundedCornerShape(13.dp)),
-    )
+    Box {
+      RemoteImage(
+        path = provider.logoPath,
+        size = "w154",
+        placeholder = Icons.Filled.LiveTv,
+        contentDescription = label,
+        modifier = Modifier
+          .size(56.dp)
+          .clip(RoundedCornerShape(13.dp))
+          .then(
+            if (subscribed) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(13.dp))
+            else Modifier,
+          ),
+      )
+      if (subscribed) {
+        Box(
+          modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(2.dp)
+            .size(18.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            Icons.Filled.Check,
+            contentDescription = stringResource(R.string.streaming_in_your_plan),
+            tint = Color.White,
+            modifier = Modifier.size(12.dp),
+          )
+        }
+      }
+    }
     Text(
       provider.providerName,
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      style = MaterialTheme.typography.labelSmall.copy(
+        fontWeight = if (subscribed) FontWeight.Bold else FontWeight.Normal,
+      ),
+      color = if (subscribed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
       maxLines = 2,
       overflow = TextOverflow.Ellipsis,
       textAlign = TextAlign.Center,

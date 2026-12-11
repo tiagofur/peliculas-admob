@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     DeepLinkRouter.handle(intent?.data)
     val container = (application as PeliculasApp).container
+    container.appUpdate.attach(this)
     setContent {
       CompositionLocalProvider(LocalAppContainer provides container) {
         PeliculasTheme {
@@ -25,6 +26,16 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    (application as PeliculasApp).container.appUpdate.attach(this)
+  }
+
+  override fun onDestroy() {
+    (application as PeliculasApp).container.appUpdate.detach()
+    super.onDestroy()
   }
 
   override fun onNewIntent(intent: Intent) {

@@ -14,6 +14,9 @@ import mx.creapolis.peliculas.android.core.auth.SessionStore
 import mx.creapolis.peliculas.android.core.library.LibraryStore
 import mx.creapolis.peliculas.android.core.notifications.PushManager
 import mx.creapolis.peliculas.android.core.notifications.ReminderManager
+import mx.creapolis.peliculas.android.core.play.AppUpdateCoordinator
+import mx.creapolis.peliculas.android.core.play.ReviewPromptManager
+import mx.creapolis.peliculas.android.core.prefs.StreamingPrefsStore
 import mx.creapolis.peliculas.android.features.gamification.AchievementStore
 import mx.creapolis.peliculas.android.features.pro.ProStore
 import mx.creapolis.peliculas.android.features.upnext.UpNextStore
@@ -46,6 +49,15 @@ class AppContainer(private val appContext: android.content.Context) {
 
   /** "Siguiente" compartido entre Inicio y su pestaña (port de `UpNextStore`). */
   val upNext = UpNextStore(library)
+
+  /** Plataformas de streaming elegidas por el usuario. */
+  val streamingPrefs = StreamingPrefsStore(appContext)
+
+  /** Solicitud inteligente de reseña en Google Play (In-App Review). */
+  val reviewPrompt = ReviewPromptManager(appContext)
+
+  /** Actualizaciones flexibles desde Google Play (In-App Updates). */
+  val appUpdate = AppUpdateCoordinator(appContext)
 
   init {
     // Conexión sesión↔biblioteca↔compras↔push (espejo de wireUp() en iOS):

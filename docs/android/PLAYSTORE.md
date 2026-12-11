@@ -11,7 +11,7 @@
 
 | Parámetro | Valor |
 |---|---|
-| **Package name** | `mx.creapolis.peliculas.android` |
+| **Package name** | `mx.creapolis.peliculas` |
 | **Nombre de la app** | Películas |
 | **Categoría principal** | Entretenimiento |
 | **Monetización** | Gratis y sin anuncios. Pro anunciado como "Próximamente" sin compras (`AppConfig.Pro.SALES_ENABLED = false`) hasta activarlo |
@@ -82,10 +82,13 @@ Experiência sem anúncios, listas ilimitadas e alertas de novos episódios das 
    - Generar un Keystore de producción seguro o utilizar Google Play App Signing.
    - Extraer la huella SHA-256 del certificado de firma y actualizar `native-android/appserver/assetlinks.json` en el VPS para que los App Links mantengan `autoVerify="true"` en la versión de producción.
 
-3. **Target SDK & APIs**:
+3. **Target SDK, 16 KB & Billing**:
    - `minSdk = 26` (Android 8.0)
-   - `targetSdk = 36` (Cumple el requisito oficial de Google Play Store para 2026)
+   - `targetSdk = 36` (Cumple el requisito oficial de Google Play Store 2026)
    - `compileSdk = 37`
+   - Páginas de memoria de 16 KB: `libandroidx.graphics.path.so` (`arm64-v8a` / `x86_64`) alineado a `0x4000`, `extractNativeLibs="false"`
+   - Google Play Billing `9.1.0` (cumple requisito ≥ 8.0.0)
+   - `versionCode = 12` (`2.1.0`) · AAB firmado en `native-android/playstore/peliculas-2.1.0-12.aab`
 
 4. **App Links verificados**:
    - `https://peliculas.creapolis.dev/.well-known/assetlinks.json` ya está activo en producción y validado.

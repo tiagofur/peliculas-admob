@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -47,10 +49,13 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,11 +67,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import mx.creapolis.peliculas.android.R
 import mx.creapolis.peliculas.android.core.library.LibraryStore
@@ -75,7 +85,9 @@ import mx.creapolis.peliculas.android.core.model.MediaKind
 import mx.creapolis.peliculas.android.ui.components.AccountButton
 import mx.creapolis.peliculas.android.ui.components.EmptyState
 import mx.creapolis.peliculas.android.ui.components.PosterCard
+import mx.creapolis.peliculas.android.ui.components.PosterImage
 import mx.creapolis.peliculas.android.ui.components.RootTitleBar
+import kotlin.random.Random
 
 /** Callbacks de navegación de la Biblioteca. */
 data class LibraryNav(
@@ -262,6 +274,7 @@ fun LibraryGridScreen(
 ) {
   val state by library.state.collectAsState()
   var filter by rememberSaveable { mutableStateOf<MediaKind?>(null) }
+  var pickerOpen by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
   val entries = state.items(kind).filter { filter == null || it.kind == filter }
   val (icon, messageRes) = when (kind) {
@@ -274,10 +287,137 @@ fun LibraryGridScreen(
     PosterGridScreen(
       items = entries,
       onOpenItem = onOpenItem,
-      header = { KindFilter(filter) { filter = it } },
+      header = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          KindFilter(filter) { filter = it }
+          if (kind == LibraryStore.Kind.WATCHLIST && entries.size >= 2) {
+            FilledTonalButton(
+              onClick = { pickerOpen = true },
+              modifier = Modifier.fillMaxWidth(),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Icon(Icons.Filled.Casino, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text(stringResource(R.string.watchlist_pick_cta), fontWeight = FontWeight.SemiBold)
+            }
+          }
+        }
+      },
       empty = { EmptyState(icon, stringResource(R.string.grid_empty), stringResource(messageRes), Modifier.fillMaxWidth()) },
     )
   }
+
+  if (pickerOpen && entries.isNotEmpty()) {
+    WatchlistPickerDialog(
+      items = entries,
+      onDismiss = { pickerOpen = false },
+      onOpenItem = { item ->
+        pickerOpen = false
+        onOpenItem(item)
+      },
+    )
+  }
+}
+
+/** Elige un título al azar sin repetir el anterior cuando hay al menos dos opciones. */
+fun pickNextRandom(
+  items: List<MediaItem>,
+  previous: MediaItem? = null,
+  random: Random = Random.Default,
+): MediaItem? {
+  if (items.isEmpty()) return null
+  if (items.size == 1) return items.first()
+  val candidates = if (previous != null) items.filter { it.key != previous.key } else items
+  val pool = candidates.ifEmpty { items }
+  return pool[random.nextInt(pool.size)]
+}
+
+@Composable
+private fun WatchlistPickerDialog(
+  items: List<MediaItem>,
+  onDismiss: () -> Unit,
+  onOpenItem: (MediaItem) -> Unit,
+) {
+  val haptics = LocalHapticFeedback.current
+  var spinNonce by remember { mutableIntStateOf(0) }
+  var picked by remember(items) { mutableStateOf(pickNextRandom(items)) }
+  var displayed by remember(items) { mutableStateOf(picked) }
+  var spinning by remember { mutableStateOf(false) }
+
+  LaunchedEffect(spinNonce) {
+    if (spinNonce == 0) return@LaunchedEffect
+    spinning = true
+    val finalPick = pickNextRandom(items, previous = picked)
+    repeat(5) {
+      displayed = items[Random.nextInt(items.size)]
+      delay(55)
+    }
+    picked = finalPick
+    displayed = finalPick
+    spinning = false
+    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+  }
+
+  val current = displayed ?: return
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        stringResource(R.string.watchlist_pick_title),
+        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        PosterImage(current.posterPath, width = 148.dp)
+        Text(
+          current.title,
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          textAlign = TextAlign.Center,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        val meta = listOfNotNull(
+          current.year.takeIf { it.isNotEmpty() },
+          current.rating.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
+        ).joinToString(" · ")
+        if (meta.isNotEmpty()) {
+          Text(meta, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        if (current.overview.isNotEmpty()) {
+          Text(
+            current.overview,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(enabled = !spinning, onClick = { onOpenItem(current) }) {
+        Text(stringResource(R.string.hero_view_detail))
+      }
+    },
+    dismissButton = {
+      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (items.size >= 2) {
+          TextButton(enabled = !spinning, onClick = { spinNonce++ }) {
+            Text(stringResource(R.string.watchlist_pick_another))
+          }
+        }
+        TextButton(onClick = onDismiss) {
+          Text(stringResource(R.string.close))
+        }
+      }
+    },
+  )
 }
 
 /** Calificadas con tu nota en el póster (port de `RatedGridView`). */

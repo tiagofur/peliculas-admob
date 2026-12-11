@@ -6,6 +6,9 @@
 
   <application
     android:name=".PeliculasApp"
+    android:allowBackup="true"
+    android:dataExtractionRules="@xml/data_extraction_rules"
+    android:fullBackupContent="@xml/backup_rules"
     android:label="@string/app_name"
     android:icon="@mipmap/ic_launcher"
     android:roundIcon="@mipmap/ic_launcher_round"
@@ -33,6 +36,8 @@
         <data android:scheme="https" android:host="peliculas.creapolis.dev" android:pathPrefix="/serie" />
         <data android:scheme="https" android:host="peliculas.creapolis.dev" android:pathPrefix="/tv" />
         <data android:scheme="https" android:host="peliculas.creapolis.dev" android:pathPrefix="/trending" />
+        <data android:scheme="https" android:host="peliculas.creapolis.dev" android:pathPrefix="/library" />
+        <data android:scheme="https" android:host="peliculas.creapolis.dev" android:pathPrefix="/upnext" />
       </intent-filter>
 
       <!-- Deep Links de esquema custom (peliculas://) -->
@@ -56,5 +61,16 @@
         android:name="android.appwidget.provider"
         android:resource="@xml/trending_widget_info" />
     </receiver>
+
+    <!-- FileProvider limitado a cache/recap para compartir el resumen anual -->
+    <provider
+      android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.fileprovider"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/file_paths" />
+    </provider>
   </application>
 </manifest>

@@ -54,6 +54,7 @@ object DeepLinkRouter {
         "serie", "tv" -> secondId?.let { DeepLinkTarget.Detail(MediaKind.TV, it) }
         "trending" -> DeepLinkTarget.Home
         "library" -> DeepLinkTarget.Library
+        "upnext", "siguiente" -> DeepLinkTarget.UpNext
         else -> DeepLinkTarget.Home
       }
     }
