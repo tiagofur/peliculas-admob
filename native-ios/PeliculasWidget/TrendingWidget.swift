@@ -39,13 +39,18 @@ struct TrendProvider: TimelineProvider {
     config.timeoutIntervalForRequest = timeout
     config.timeoutIntervalForResource = timeout + 5
     let semaphore = DispatchSemaphore(value: 0)
-    var box: Data?
+    let box = DataBox()
     URLSession(configuration: config).dataTask(with: url) { data, _, _ in
-      box = data
+      box.data = data
       semaphore.signal()
     }.resume()
     _ = semaphore.wait(timeout: .now() + timeout + 5)
-    return box
+    return box.data
+  }
+
+  /// Caja para sacar el resultado del callback; el semáforo ordena escritura y lectura.
+  private final class DataBox: @unchecked Sendable {
+    var data: Data?
   }
 
   private static func fetch() -> [TrendItem] {
