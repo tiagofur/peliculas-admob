@@ -13,7 +13,7 @@ import mx.creapolis.peliculas.android.core.network.ApiClient
 class EncryptedSessionStorage(context: Context) : SessionStorage {
 
   private val prefs by lazy {
-    try {
+    runCatching {
       val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
         .build()
@@ -22,23 +22,30 @@ class EncryptedSessionStorage(context: Context) : SessionStorage {
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
       )
-    } catch (_: Exception) {
-      // Fallback sin cifrado si el Keystore del dispositivo falla (raro).
-      context.getSharedPreferences("peliculas.session.v2.plain", Context.MODE_PRIVATE)
+    }.getOrNull()
+  }
+
+  private var memoryFallback: StoredSession? = null
+
+  override fun load(): StoredSession? {
+    val p = prefs ?: return memoryFallback
+    return p.getString(KEY, null)?.let { raw ->
+      runCatching { ApiClient.decodeFromString<StoredSession>(raw) }.getOrNull()
     }
   }
 
-  override fun load(): StoredSession? =
-    prefs.getString(KEY, null)?.let { raw ->
-      runCatching { ApiClient.decodeFromString<StoredSession>(raw) }.getOrNull()
-    }
-
   override fun save(session: StoredSession) {
-    prefs.edit().putString(KEY, ApiClient.encodeToString(session)).apply()
+    val p = prefs
+    if (p == null) {
+      memoryFallback = session
+      return
+    }
+    p.edit().putString(KEY, ApiClient.encodeToString(session)).apply()
   }
 
   override fun clear() {
-    prefs.edit().remove(KEY).apply()
+    memoryFallback = null
+    prefs?.edit()?.remove(KEY)?.apply()
   }
 
   private companion object { const val KEY = "session" }

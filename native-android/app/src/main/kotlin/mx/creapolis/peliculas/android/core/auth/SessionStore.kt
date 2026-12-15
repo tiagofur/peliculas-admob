@@ -2,7 +2,7 @@ package mx.creapolis.peliculas.android.core.auth
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,7 +58,7 @@ class InMemorySessionStorage : SessionStorage {
  */
 class SessionStore(
   private val storage: SessionStorage,
-  private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO),
+  private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
 
   @Serializable
@@ -112,7 +112,6 @@ class SessionStore(
   val didSignIn = mutableListOf<suspend () -> Unit>()
 
   private val refreshMutex = Mutex()
-  private var refreshDeferred: kotlinx.coroutines.Deferred<StoredSession>? = null
 
   init {
     _state.value = UiState(user = stored?.user)
@@ -166,39 +165,37 @@ class SessionStore(
 
   // MARK: Sesión
 
-  /** Token válido; renueva si le queda < 1 min. Single-flight como iOS. */
+  /** Token válido; renueva si le queda < 1 min. Single-flight bajo [refreshMutex]. */
   suspend fun validAccessToken(forceRefresh: Boolean = false): String {
     val current = stored ?: throw ApiError.NOT_SIGNED_IN
     if (!forceRefresh && current.expiresAt.time - System.currentTimeMillis() > 60_000) {
       return current.accessToken
     }
-    refreshDeferred?.let { return it.await().accessToken }
-    val deferred = scope.async {
-      refreshMutex.withLock {
-        val refreshToken = stored?.refreshToken ?: throw ApiError.NOT_SIGNED_IN
-        try {
-          val data = ApiClient.send(
-            "POST", "/v1/auth/refresh",
-            body = ApiClient.encodeToString(RefreshBody(refreshToken)),
-          )
-          decodeSession(data)
-        } catch (e: ApiError) {
-          if (e.status == 401) {
-            // Refresh revocado o caducado: mismos efectos que cerrar sesión,
-            // sin llamar al servidor (evita mezclar cuentas — como iOS).
-            forceSignOut()
-          }
-          throw e
-        }
+    return refreshMutex.withLock {
+      val latest = stored ?: throw ApiError.NOT_SIGNED_IN
+      // Si otro caller ya renovó el token mientras esperábamos el mutex, lo reusamos.
+      if (!forceRefresh && latest.expiresAt.time - System.currentTimeMillis() > 60_000) {
+        return@withLock latest.accessToken
       }
-    }
-    refreshDeferred = deferred
-    return try {
-      val fresh = deferred.await()
-      save(fresh)
-      fresh.accessToken
-    } finally {
-      refreshDeferred = null
+      if (forceRefresh && latest.accessToken != current.accessToken) {
+        return@withLock latest.accessToken
+      }
+      try {
+        val data = ApiClient.send(
+          "POST", "/v1/auth/refresh",
+          body = ApiClient.encodeToString(RefreshBody(latest.refreshToken)),
+        )
+        val fresh = decodeSession(data)
+        save(fresh)
+        fresh.accessToken
+      } catch (e: ApiError) {
+        if (e.status == 401) {
+          // Refresh revocado o caducado: mismos efectos que cerrar sesión,
+          // sin llamar al servidor (evita mezclar cuentas — como iOS).
+          forceSignOut()
+        }
+        throw e
+      }
     }
   }
 
@@ -228,8 +225,8 @@ class SessionStore(
   suspend fun deleteAccount() {
     _state.value = _state.value.copy(busy = true)
     try {
-      for (hook in willSignOut) hook()
       ApiClient.authed("DELETE", "/v1/me")
+      for (hook in willSignOut) runCatching { hook() }
       clearLocal()
     } finally {
       _state.value = _state.value.copy(busy = false)

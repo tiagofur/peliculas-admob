@@ -43,6 +43,7 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -66,6 +67,7 @@ import mx.creapolis.peliculas.android.core.network.ApiError
 fun ForgotPasswordScreen(session: SessionStore, initialEmail: String, onDone: () -> Unit) {
   val state by session.state.collectAsState()
   val context = LocalContext.current
+  val resources = LocalResources.current
   val haptics = LocalHapticFeedback.current
   val scope = rememberCoroutineScope()
   var email by rememberSaveable { mutableStateOf(initialEmail) }
@@ -81,7 +83,7 @@ fun ForgotPasswordScreen(session: SessionStore, initialEmail: String, onDone: ()
     haptics.performHapticFeedback(HapticFeedbackType.Reject)
     // Un error no previsto aquí no es "no se pudo iniciar sesión": es que no salió el código.
     val res = if (e is ApiError) authErrorRes(e.code) else R.string.auth_error_generic
-    error = context.getString(if (res == R.string.auth_error_generic) R.string.reset_error_generic else res)
+    error = resources.getString(if (res == R.string.auth_error_generic) R.string.reset_error_generic else res)
   }
 
   fun sendCode() {
@@ -90,7 +92,7 @@ fun ForgotPasswordScreen(session: SessionStore, initialEmail: String, onDone: ()
       try {
         session.requestPasswordReset(email.trim())
         codeSent = true
-        info = context.getString(R.string.reset_code_sent, email.trim())
+        info = resources.getString(R.string.reset_code_sent, email.trim())
       } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -102,7 +104,7 @@ fun ForgotPasswordScreen(session: SessionStore, initialEmail: String, onDone: ()
   fun reset() {
     error = null
     if (password.length < 8) {
-      error = context.getString(R.string.auth_error_weak_password)
+      error = resources.getString(R.string.auth_error_weak_password)
       return
     }
     scope.launch {

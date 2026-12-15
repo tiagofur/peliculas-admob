@@ -78,6 +78,7 @@ class SearchViewModel(private val history: SearchHistory) : ViewModel() {
   private var page = 1
   private val maxPages = 10
   private var debounce: Job? = null
+  private var loadMoreJob: Job? = null
 
   init {
     viewModelScope.launch {
@@ -88,8 +89,9 @@ class SearchViewModel(private val history: SearchHistory) : ViewModel() {
   }
 
   fun onQueryChange(q: String, immediate: Boolean = false) {
-    _state.update { it.copy(query = q) }
+    _state.update { it.copy(query = q, loadingMore = false) }
     debounce?.cancel()
+    loadMoreJob?.cancel()
     if (q.trim().length < 2) {
       _state.update { it.copy(results = emptyList(), people = emptyList(), searching = false, failed = false, done = false) }
       return
@@ -188,12 +190,16 @@ class SearchViewModel(private val history: SearchHistory) : ViewModel() {
   fun loadMore() {
     val st = _state.value
     if (st.searching || st.loadingMore || st.done || st.results.isEmpty()) return
-    viewModelScope.launch {
+    val targetQuery = st.query
+    val targetScope = st.scope
+    loadMoreJob?.cancel()
+    loadMoreJob = viewModelScope.launch {
       _state.update { it.copy(loadingMore = true) }
       try {
-        val q = st.query.trim()
+        val q = targetQuery.trim()
         val next = page + 1
         val (totalPages, items) = fetchPage(q, next)
+        if (_state.value.query != targetQuery || _state.value.scope != targetScope) return@launch
         page = next
         _state.update { cur ->
           val existing = cur.results.map { it.key }.toSet()

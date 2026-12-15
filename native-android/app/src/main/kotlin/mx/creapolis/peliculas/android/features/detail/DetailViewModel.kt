@@ -134,6 +134,8 @@ class DetailViewModel(
         if (base.kind == MediaKind.TV) loadEpisodes(season)
       } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
       } catch (_: Exception) {
         // Con la ficha ya pintada, un fallo de refresco solo avisa (como iOS).
         _state.update { st -> st.copy(failed = true, refreshing = false) }
@@ -169,6 +171,8 @@ class DetailViewModel(
             },
           )
         }
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
       } catch (_: Exception) {
         // Falló la temporada: no dejar colgados los episodios de la anterior (como iOS).
         if (_state.value.selectedSeason == season) {

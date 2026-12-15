@@ -138,19 +138,19 @@ class ProStore(
     connect()
   }
 
-  private fun connect(onReady: (() -> Unit)? = null) {
+  private fun connect(onReady: ((Boolean) -> Unit)? = null) {
     val client = billingClient ?: return
     if (billingConnected) {
-      onReady?.invoke()
+      onReady?.invoke(true)
       return
     }
     client.startConnection(object : BillingClientStateListener {
       override fun onBillingSetupFinished(billingResult: BillingResult) {
         if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
           billingConnected = true
-          queryPurchases { onReady?.invoke() }
+          queryPurchases { onReady?.invoke(true) }
         } else {
-          onReady?.invoke()
+          onReady?.invoke(false)
         }
       }
 
@@ -415,7 +415,22 @@ class ProStore(
         )
       }
     }
-    if (billingClient == null) done() else connect { queryPurchases { done() } }
+    if (billingClient == null) {
+      done()
+    } else {
+      connect { connected ->
+        if (connected) {
+          queryPurchases { done() }
+        } else {
+          _state.update {
+            it.copy(
+              loadingProducts = false,
+              message = "Google Play Billing unavailable",
+            )
+          }
+        }
+      }
+    }
   }
 
   /** Envía al backend todas las compras activas (al iniciar sesión, como iOS). */

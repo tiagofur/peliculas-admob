@@ -160,6 +160,7 @@ class LibraryStore(
   /** Cola de cambios pendientes. Se toca desde la UI y desde el sync en IO: siempre bajo [outboxLock]. */
   private var outbox: MutableList<SyncOp> = mutableListOf()
   private val outboxLock = Any()
+  private val fileLock = Any()
   private var cursor: String? = null
   private val syncMutex = Mutex()
   private var saveJob: Job? = null
@@ -379,7 +380,12 @@ class LibraryStore(
     if (!isPersistent) return
     if (!signedInCheck()) return
     syncMutex.withLock {
-      if (_state.value.syncing) return@withLock
+      syncLocked()
+    }
+  }
+
+  private suspend fun syncLocked() {
+      if (_state.value.syncing) return
       _state.update { it.copy(syncing = true) }
       try {
         pushOutbox()
@@ -409,7 +415,6 @@ class LibraryStore(
       } finally {
         _state.update { it.copy(syncing = false) }
       }
-    }
   }
 
   private suspend fun pushOutbox() {
@@ -494,11 +499,14 @@ class LibraryStore(
 
   /** Primera vez con cuenta: sube todo lo local y baja todo lo del servidor. */
   suspend fun mergeAfterSignIn() {
-    cursor = null
-    val snapshot = fullSnapshotOps()
-    synchronized(outboxLock) { outbox = snapshot.toMutableList() }
-    scheduleSave()
-    sync()
+    if (!signedInCheck()) return
+    syncMutex.withLock {
+      cursor = null
+      val snapshot = fullSnapshotOps()
+      synchronized(outboxLock) { outbox = snapshot.toMutableList() }
+      scheduleSave()
+      syncLocked()
+    }
   }
 
   /** Al cerrar sesión o borrar la cuenta: la biblioteca pertenece a la cuenta. */
@@ -617,13 +625,15 @@ class LibraryStore(
       lastSync = st.lastSync,
     )
     // Escritura atómica (como `.atomic` en iOS): un cierre a medias nunca deja el JSON roto.
-    runCatching {
-      val target = fileURL ?: return
-      val tmp = File(target.parentFile, target.name + ".tmp")
-      tmp.writeText(ApiClient.encodeToString(snapshot))
-      if (!tmp.renameTo(target)) {
-        target.delete()
-        tmp.renameTo(target)
+    synchronized(fileLock) {
+      runCatching {
+        val target = fileURL ?: return
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.writeText(ApiClient.encodeToString(snapshot))
+        if (!tmp.renameTo(target)) {
+          target.delete()
+          tmp.renameTo(target)
+        }
       }
     }
   }

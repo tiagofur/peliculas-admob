@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -252,7 +253,7 @@ private fun EpisodeAlertsOptInCard(onEnable: () -> Unit, onDismiss: () -> Unit) 
 /** Fila de estreno: bloque de fecha tipo calendario + póster + episodio (como iOS). */
 @Composable
 private fun UpcomingRow(entry: UpcomingEntry, onOpen: () -> Unit) {
-  val locale = Locale.getDefault()
+  val locale = LocalConfiguration.current.locales[0]
   val days = UpNextCalculator.daysUntil(entry.airDate)
   val relative = when (days) {
     0L -> stringResource(R.string.today)

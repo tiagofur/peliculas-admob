@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +91,7 @@ fun AccountScreen(
   val library = container.library
   val proStore = container.proStore
   val context = LocalContext.current
+  val resources = LocalResources.current
   val scope = rememberCoroutineScope()
 
   val sessionState by session.state.collectAsState()
@@ -365,7 +367,7 @@ fun AccountScreen(
           try {
             session.updateName(name.trim())
           } catch (e: ApiError) {
-            errorMessage = context.getString(authErrorRes(e.code))
+            errorMessage = resources.getString(authErrorRes(e.code))
           }
         }
       },
@@ -397,7 +399,7 @@ fun AccountScreen(
             try {
               session.deleteAccount()
             } catch (e: ApiError) {
-              errorMessage = context.getString(authErrorRes(e.code))
+              errorMessage = resources.getString(authErrorRes(e.code))
             }
           }
         }) { Text(stringResource(R.string.account_delete_cta), color = MaterialTheme.colorScheme.error) }
