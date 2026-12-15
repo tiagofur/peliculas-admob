@@ -3,10 +3,22 @@ package mx.creapolis.peliculas.android.features.detail
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -102,8 +114,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import mx.creapolis.peliculas.android.LocalAppContainer
@@ -548,10 +558,9 @@ fun DetailScreen(
       )
     }
     if (onBack != null) FloatingBack(onBack, Modifier.align(Alignment.TopStart))
-  }
-
-  if (showTrailer && state.trailerKey != null) {
-    TrailerFullscreen(videoKey = state.trailerKey.orEmpty(), onDismiss = { showTrailer = false })
+    if (showTrailer && state.trailerKey != null) {
+      TrailerFullscreen(videoKey = state.trailerKey.orEmpty(), onDismiss = { showTrailer = false })
+    }
   }
 
   if (creatingList) {
@@ -891,71 +900,172 @@ private fun TrailerCard(videoKey: String, onPlay: () -> Unit) {
   }
 }
 
-/** Reproductor a pantalla completa con "Abrir en YouTube" y cerrar (port de `TrailerFullscreenView`). */
+/**
+ * Reproductor a pantalla completa en la misma ventana (evita el `DialogWindow`
+ * que suele dejar el `SurfaceView` del vídeo en negro) con "Abrir en YouTube" y cerrar.
+ */
 @Composable
 private fun TrailerFullscreen(videoKey: String, onDismiss: () -> Unit) {
   val context = LocalContext.current
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+  BackHandler(onBack = onDismiss)
+  Box(
+    Modifier
+      .fillMaxSize()
+      .background(Color.Black)
+      .clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = {},
+      ),
   ) {
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-      YouTubeEmbed(videoKey, Modifier.fillMaxWidth().aspectRatio(16f / 9f).align(Alignment.Center))
-      Row(
-        Modifier
-          .align(Alignment.TopEnd)
-          .statusBarsPadding()
-          .padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    YouTubeEmbed(videoKey, Modifier.fillMaxWidth().aspectRatio(16f / 9f).align(Alignment.Center))
+    Row(
+      Modifier
+        .align(Alignment.TopEnd)
+        .statusBarsPadding()
+        .padding(12.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      IconButton(
+        onClick = {
+          context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoKey")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+          )
+        },
+        modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f)),
       ) {
-        IconButton(
-          onClick = {
-            context.startActivity(
-              Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoKey")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-          },
-          modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f)),
-        ) {
-          Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open_in_youtube), tint = Color.White)
-        }
-        IconButton(
-          onClick = onDismiss,
-          modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f)),
-        ) {
-          Icon(Icons.Filled.Close, stringResource(R.string.close), tint = Color.White)
-        }
+        Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open_in_youtube), tint = Color.White)
+      }
+      IconButton(
+        onClick = onDismiss,
+        modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f)),
+      ) {
+        Icon(Icons.Filled.Close, stringResource(R.string.close), tint = Color.White)
       }
     }
   }
 }
 
 /**
- * Iframe de youtube-nocookie con origen propio: evita el "Error 153" de los
- * embeds restringidos (mismo arreglo que iOS).
+ * Iframe de youtube-nocookie con origen propio y soporte de cookies/fullscreen:
+ * evita el "Error 153" y la pantalla negra en `WebView` de Android.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun YouTubeEmbed(videoKey: String, modifier: Modifier = Modifier) {
-  AndroidView(
-    modifier = modifier,
-    factory = { ctx ->
-      android.webkit.WebView(ctx).apply {
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.mediaPlaybackRequiresUserGesture = false
-        setBackgroundColor(android.graphics.Color.BLACK)
-        webChromeClient = android.webkit.WebChromeClient()
-        val html = """
-          <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-          <style>html,body{margin:0;background:#000;height:100%}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style></head>
-          <body><iframe src="https://www.youtube-nocookie.com/embed/$videoKey?autoplay=1&playsinline=1&rel=0&modestbranding=1"
-          allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></body></html>
-        """.trimIndent()
-        loadDataWithBaseURL("https://peliculas.app", html, "text/html", "utf-8", null)
+  val context = LocalContext.current
+  var isLoading by remember(videoKey) { mutableStateOf(true) }
+  var hasError by remember(videoKey) { mutableStateOf(false) }
+
+  Box(modifier.background(Color.Black)) {
+    AndroidView(
+      modifier = Modifier.fillMaxSize(),
+      factory = { ctx ->
+        val container = FrameLayout(ctx).apply {
+          layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+          setBackgroundColor(android.graphics.Color.BLACK)
+        }
+        val webView = WebView(ctx).apply {
+          layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+          setBackgroundColor(android.graphics.Color.BLACK)
+          CookieManager.getInstance().setAcceptCookie(true)
+          CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+          settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+          }
+          webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+              isLoading = false
+            }
+
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+              if (request?.isForMainFrame == true) {
+                isLoading = false
+                hasError = true
+              }
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+              val uri = request?.url ?: return false
+              val host = uri.host.orEmpty()
+              val isEmbed = (host.endsWith("youtube-nocookie.com") || host.endsWith("youtube.com")) &&
+                uri.path.orEmpty().startsWith("/embed/")
+              if (isEmbed || host == "peliculas.creapolis.dev") return false
+              runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+              }
+              return true
+            }
+          }
+          var customView: View? = null
+          var customCallback: WebChromeClient.CustomViewCallback? = null
+          webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+              if (view == null) return
+              customView?.let { container.removeView(it) }
+              customView = view
+              customCallback = callback
+              this@apply.visibility = View.GONE
+              container.addView(
+                view,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+              )
+            }
+
+            override fun onHideCustomView() {
+              customView?.let { container.removeView(it) }
+              customView = null
+              customCallback?.onCustomViewHidden()
+              customCallback = null
+              this@apply.visibility = View.VISIBLE
+            }
+          }
+          val origin = "https://peliculas.creapolis.dev"
+          val html = """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>html,body{margin:0;background:#000;height:100%}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style></head>
+            <body><iframe src="https://www.youtube-nocookie.com/embed/$videoKey?autoplay=1&playsinline=1&rel=0&modestbranding=1&origin=$origin"
+            allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></body></html>
+          """.trimIndent()
+          loadDataWithBaseURL(origin, html, "text/html", "utf-8", "$origin/")
+        }
+        container.addView(webView)
+        container.tag = webView
+        container
+      },
+      onRelease = { container ->
+        (container.tag as? WebView)?.apply {
+          stopLoading()
+          destroy()
+        }
+      },
+    )
+
+    if (isLoading && !hasError) {
+      CircularProgressIndicator(
+        color = Color.White,
+        modifier = Modifier.align(Alignment.Center),
+      )
+    }
+
+    if (hasError) {
+      Button(
+        onClick = {
+          context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoKey")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+          )
+        },
+        modifier = Modifier.align(Alignment.Center),
+      ) {
+        Text(stringResource(R.string.open_in_youtube))
       }
-    },
-    onRelease = { it.destroy() },
-  )
+    }
+  }
 }
 
 /** Logo del proveedor: toca y abre su app (o su web). Si está en tus suscripciones se resalta. */
