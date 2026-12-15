@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -61,6 +62,9 @@ func (p *Proxy) Get(ctx context.Context, path string, rawQuery url.Values) (Resu
 		return Result{}, ErrNotAllowed
 	}
 	q := Normalize(rawQuery)
+	if strings.HasPrefix(path, "/search/") || strings.HasPrefix(path, "/discover/") {
+		q.Set("include_adult", "false") // nunca catálogo adulto, lo pida quien lo pida
+	}
 	now := p.now()
 	key := CacheKey(path, q)
 	if p.Filter != nil {
