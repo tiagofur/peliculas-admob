@@ -61,13 +61,13 @@ type Config struct {
 
 func Load() (Config, error) {
 	c := Config{
-		Addr:          env("ADDR", ":8080"),
-		DatabaseURL:   os.Getenv("DATABASE_URL"),
-		TMDBAPIKey:    os.Getenv("TMDB_API_KEY"),
-		TMDBReadToken: os.Getenv("TMDB_READ_TOKEN"),
-		MemEntries:    5000,
-		StaleMax:      30 * 24 * time.Hour,
-		TrustProxy:      os.Getenv("TRUST_PROXY") == "true",
+		Addr:             env("ADDR", ":8080"),
+		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		TMDBAPIKey:       os.Getenv("TMDB_API_KEY"),
+		TMDBReadToken:    os.Getenv("TMDB_READ_TOKEN"),
+		MemEntries:       5000,
+		StaleMax:         30 * 24 * time.Hour,
+		TrustProxy:       os.Getenv("TRUST_PROXY") == "true",
 		ContentFilterOff: os.Getenv("CONTENT_FILTER") == "off",
 
 		JWTSecret:       os.Getenv("JWT_SECRET"),
