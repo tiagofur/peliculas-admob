@@ -1,5 +1,22 @@
 # Apelación 4.3(a)/4.3(b)/4.2.6 — Películas iOS
 
+> **Round 2026-11-22 (build 5): 1.1.4 + 2.1(b) — arreglos solo en ASC, sin binario.**
+>
+> - **2.1(b)**: el usuario adjuntó los IAP «Pro Yearly/Monthly/Lifetime» a la versión y la
+>   app los tiene apagados → quitarlos de la versión (ASC → versión 1.0.0 → sección
+>   Compras integradas → quitar las 3). NO volver a adjuntarlos hasta reactivar Pro
+>   (docs/PRO.md).
+> - **1.1.4**: catálogo TMDB mostró contenido mainstream subido de tono con clasificación
+>   baja → subir la clasificación a **17+** (ASC → Información de la app → Clasificación
+>   de edad → cuestionario: contenido sexual/desnudez = frecuente/intensa; violencia,
+>   lenguaje, terror y temas maduros = frecuentes). El código ya manda
+>   `include_adult=false` en todas las queries (iOS, Android y el allowlist del backend
+>   lo permite). Modelo IMDb/JustWatch (ambas 17+).
+> - Resubmit del MISMO build 5 + reply en Resolution Center (texto dado al usuario).
+
+---
+
+
 Rechazo recibido el **2026-11-13** (guidelines 4.3 Spam y 4.2.6 App Generation Services).
 Estrategia elegida: **responder las 9 preguntas en el Resolution Center sin resubir build**.
 

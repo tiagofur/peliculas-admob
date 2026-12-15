@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -41,8 +42,8 @@ type Proxy struct {
 	StaleMax time.Duration // how long an expired entry may still be served
 	Now      func() time.Time
 	Log      *slog.Logger
-	// Filter opcional que depura títulos eróticos de las listas (1.1.4).
-	// El body se cachea ya filtrado.
+	// Filter opcional que depura títulos eróticos (1.1.4): listas, búsquedas,
+	// recomendaciones, filmografías y detalles. El body se cachea ya filtrado.
 	Filter *ContentFilter
 
 	group singleflight.Group
@@ -61,8 +62,19 @@ func (p *Proxy) Get(ctx context.Context, path string, rawQuery url.Values) (Resu
 		return Result{}, ErrNotAllowed
 	}
 	q := Normalize(rawQuery)
-	key := CacheKey(path, q)
+	if strings.HasPrefix(path, "/search/") || strings.HasPrefix(path, "/discover/") {
+		q.Set("include_adult", "false") // nunca catálogo adulto, lo pida quien lo pida
+	}
 	now := p.now()
+	key := CacheKey(path, q)
+	if p.Filter != nil {
+		// Búsquedas explícitas: nada, sin gastar una llamada a TMDB (1.1.4).
+		if p.Filter.BlocksQuery(path, q) {
+			return Result{Status: http.StatusOK, Body: EmptyList, Cache: Hit, MaxAge: 6 * time.Hour}, nil
+		}
+		// Las respuestas cacheadas con un filtro más viejo no se vuelven a servir.
+		key = FilterVersion + "|" + key
+	}
 
 	cached, found := p.lookup(ctx, key)
 	if found && now.Before(cached.ExpiresAt) {
@@ -124,10 +136,10 @@ func (p *Proxy) fetch(ctx context.Context, key, path string, q url.Values, ttl t
 			return nil, errors.Join(ErrUnavailable, err)
 		}
 		if status == http.StatusOK && p.Filter != nil {
-			if filtered, ferr := p.Filter.Apply(fctx, path, body); ferr != nil {
+			if fs, filtered, ferr := p.Filter.Apply(fctx, path, status, body); ferr != nil {
 				p.logger().Warn("tmdb content filter", "path", path, "err", ferr)
 			} else {
-				body = filtered
+				status, body = fs, filtered
 			}
 		}
 		now := p.now()

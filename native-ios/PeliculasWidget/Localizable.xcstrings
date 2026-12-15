@@ -49,6 +49,9 @@
         }
       }
     },
+    "Sin conexión" : {
+
+    },
     "Tendencia hoy" : {
       "localizations" : {
         "en" : {
@@ -96,6 +99,9 @@
           }
         }
       }
+    },
+    "Toca para reintentar más tarde o abre la app." : {
+
     }
   },
   "version" : "1.0"

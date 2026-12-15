@@ -20,20 +20,6 @@
                ReferencedContainer = "container:PeliculasNative.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
-         <BuildActionEntry
-            buildForTesting = "YES"
-            buildForRunning = "NO"
-            buildForProfiling = "NO"
-            buildForArchiving = "NO"
-            buildForAnalyzing = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "96AC9553E724D1590550657C"
-               BuildableName = "PeliculasNativeTests.xctest"
-               BlueprintName = "PeliculasNativeTests"
-               ReferencedContainer = "container:PeliculasNative.xcodeproj">
-            </BuildableReference>
-         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -51,17 +37,6 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "96AC9553E724D1590550657C"
-               BuildableName = "PeliculasNativeTests.xctest"
-               BlueprintName = "PeliculasNativeTests"
-               ReferencedContainer = "container:PeliculasNative.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction
