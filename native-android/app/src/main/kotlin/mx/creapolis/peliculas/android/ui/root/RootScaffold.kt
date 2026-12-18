@@ -107,11 +107,10 @@ fun RootScaffold() {
   val navController = rememberNavController()
   val backStack by navController.currentBackStackEntryAsState()
   // Pestaña dueña de la pila actual (un detalle abierto desde Biblioteca sigue en Biblioteca).
-  val current = remember(backStack) {
-    navController.currentBackStack.value
-      .mapNotNull { entry -> AppTab.entries.firstOrNull { it.route == entry.destination.route } }
-      .lastOrNull() ?: AppTab.HOME
-  }
+  var lastTab by remember { mutableStateOf(AppTab.HOME) }
+  val activeTab = AppTab.entries.firstOrNull { it.route == backStack?.destination?.route }
+  if (activeTab != null) lastTab = activeTab
+  val current = activeTab ?: lastTab
   val context = LocalContext.current
   val container = LocalAppContainer.current
   val library = container.library

@@ -89,9 +89,9 @@ class AppContainer(private val appContext: android.content.Context) {
     }
   }
 
-  /** App en segundo plano: guardar ya, sin esperar al debounce. */
+  /** App en segundo plano: guardar ya en IO, sin esperar al debounce ni bloquear el Main thread. */
   fun onBackground() {
-    library.saveNow()
+    appScope.launch { library.saveNow() }
   }
 }
 

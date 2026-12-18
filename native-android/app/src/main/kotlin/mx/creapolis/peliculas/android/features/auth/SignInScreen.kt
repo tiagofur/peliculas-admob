@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
@@ -78,6 +79,7 @@ import java.security.SecureRandom
 fun SignInScreen(session: SessionStore, onDone: () -> Unit, onForgotPassword: (email: String) -> Unit = {}) {
   val state by session.state.collectAsState()
   val context = LocalContext.current
+  val resources = LocalResources.current
   val haptics = LocalHapticFeedback.current
   val scope = rememberCoroutineScope()
   var isSignUp by rememberSaveable { mutableStateOf(false) }
@@ -99,20 +101,20 @@ fun SignInScreen(session: SessionStore, onDone: () -> Unit, onForgotPassword: (e
     } catch (e: androidx.credentials.exceptions.NoCredentialException) {
       // No hay cuenta de Google en el teléfono (o ninguna disponible para esta app).
       haptics.performHapticFeedback(HapticFeedbackType.Reject)
-      error = context.getString(R.string.auth_error_google_no_account)
+      error = resources.getString(R.string.auth_error_google_no_account)
     } catch (e: androidx.credentials.exceptions.GetCredentialException) {
       // Suele ser configuración: cliente Android (paquete + SHA-1) no registrado en Google Cloud.
       android.util.Log.w("SignIn", "Google: ${e.type} ${e.message}")
       haptics.performHapticFeedback(HapticFeedbackType.Reject)
-      error = context.getString(R.string.auth_error_google)
+      error = resources.getString(R.string.auth_error_google)
     } catch (e: ApiError) {
       haptics.performHapticFeedback(HapticFeedbackType.Reject)
-      error = context.getString(authErrorRes(e.code))
+      error = resources.getString(authErrorRes(e.code))
     } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
     } catch (_: Exception) {
       haptics.performHapticFeedback(HapticFeedbackType.Reject)
-      error = context.getString(R.string.auth_error_generic)
+      error = resources.getString(R.string.auth_error_generic)
     }
   }
 

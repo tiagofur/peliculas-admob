@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,10 +46,11 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(library: LibraryStore, onBack: () -> Unit, onOpenItem: (MediaItem) -> Unit) {
   val state by library.state.collectAsState()
-  val fmt = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
-  val dayFmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+  val locale = LocalConfiguration.current.locales[0]
+  val fmt = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
+  val dayFmt = DateTimeFormatter.ofPattern("d MMM", locale)
 
-  val grouped = remember(state) {
+  val grouped = remember(state, locale) {
     val order = mutableListOf<String>()
     val buckets = mutableMapOf<String, MutableList<Pair<MediaItem, java.util.Date>>>()
     for ((item, date) in library.watchedLog()) {

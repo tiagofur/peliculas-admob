@@ -101,6 +101,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -488,7 +489,8 @@ fun DetailScreen(
                 }
               }
               val region = TmdbClient.userRegion
-              val regionName = Locale("", region).getDisplayCountry(Locale.getDefault()).ifEmpty { region }
+              val locale = LocalConfiguration.current.locales[0]
+              val regionName = Locale("", region).getDisplayCountry(locale).ifEmpty { region }
               Text(
                 stringResource(R.string.providers_attribution, regionName),
                 style = MaterialTheme.typography.labelSmall,
@@ -798,13 +800,14 @@ private fun ReviewSection(
 @Composable
 private fun EpisodeRow(ep: DetailViewModel.EpisodeRow, watched: Boolean, onToggle: () -> Unit) {
   val aired = ep.hasAired
+  val locale = LocalConfiguration.current.locales[0]
   val subtitle = buildList {
     UpNextStore.parseDay(ep.airDate)?.let { date ->
       add(
         if (aired) {
           date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
         } else {
-          stringResource(R.string.premieres_on, date.format(DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault())))
+          stringResource(R.string.premieres_on, date.format(DateTimeFormatter.ofPattern("d MMMM", locale)))
         },
       )
     }
@@ -928,9 +931,11 @@ private fun TrailerFullscreen(videoKey: String, onDismiss: () -> Unit) {
     ) {
       IconButton(
         onClick = {
-          context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoKey")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-          )
+          runCatching {
+            context.startActivity(
+              Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoKey")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+          }
         },
         modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f)),
       ) {
@@ -1056,9 +1061,11 @@ private fun YouTubeEmbed(videoKey: String, modifier: Modifier = Modifier) {
     if (hasError) {
       Button(
         onClick = {
-          context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoKey")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-          )
+          runCatching {
+            context.startActivity(
+              Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoKey")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+          }
         },
         modifier = Modifier.align(Alignment.Center),
       ) {
